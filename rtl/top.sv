@@ -1,0 +1,320 @@
+module top (
+    input  wire        sys_clk,
+    input  wire        s0_n,
+    output wire        UART_TXD,
+    output wire [ 4:0] led,
+    output wire        sd_clk,
+    inout  wire        sd_cmd,
+    input  wire        sd_dat0,
+    output wire        sd_dat1,
+    output wire        sd_dat2,
+    output wire        sd_dat3,
+    output wire        flash_spi_cs_n,
+    input  wire        flash_spi_miso,
+    output wire        flash_spi_mosi,
+    output wire        flash_spi_wp_n,
+    output wire        flash_spi_hold_n,
+    input  wire        flash_spi_clk_ts,
+    inout  wire [ 1:0] usb_dp,
+    inout  wire [ 1:0] usb_dn,
+    output wire [ 1:0] usb_pull_dp,
+    output wire [ 1:0] usb_pull_dn,
+    output wire [ 2:0] tmds_d_p,
+    output wire        tmds_clk_p,
+    output wire        O_sdram_clk,
+    output wire        O_sdram_cke,
+    output wire        O_sdram_cs_n,
+    output wire        O_sdram_ras_n,
+    output wire        O_sdram_cas_n,
+    output wire        O_sdram_wen_n,
+    output wire [12:0] O_sdram_addr,
+    output wire [ 1:0] O_sdram_ba,
+    output wire [ 1:0] O_sdram_dqm,
+    inout  wire [15:0] IO_sdram_dq
+);
+  wire mclk, uclk, fclk, hclk, hclk5, refclk, lock1, lock2;
+  ecp5_pll pll1 (
+      .clkin  (sys_clk),
+      .clkout0(uclk),
+      .clkout1(mclk),
+      .clkout2(refclk),
+      .locked (lock1)
+  );
+  md_pll pll2 (
+      .refclk(refclk),
+      .hclk5 (hclk5),
+      .hclk  (hclk),
+      .fclk  (fclk),
+      .locked(lock2)
+  );
+  ODDRX1F ddr (
+      .D0  (1'b0),
+      .D1  (1'b1),
+      .Q   (O_sdram_clk),
+      .SCLK(fclk),
+      .RST (1'b0)
+  );
+  wire ready, run;
+  wire rst_sdram_n, rst_fclk_n, rst_mclk_n, rst_hclk_n, rst_uclk_n, serv_reset;
+  rst_sync resets (
+      .clk_fclk   (fclk),
+      .clk_mclk   (mclk),
+      .clk_hclk   (hclk),
+      .clk_uclk   (uclk),
+      .pll_lock   (lock1 && lock2),
+      .sdram_ready(ready),
+      .rst_sdram_n(rst_sdram_n),
+      .rst_fclk_n (rst_fclk_n),
+      .rst_mclk_n (rst_mclk_n),
+      .rst_hclk_n (rst_hclk_n),
+      .rst_uclk_n (rst_uclk_n)
+  );
+  (* ASYNC_REG="TRUE" *)reg  [1:0] run_sync = 0;
+  // SERV commits these while the console is in reset and holds them
+  // throughout execution. Only run needs synchronization here.
+  wire       fm_port0;
+  wire [5:0] rom_mask;
+  always @(posedge fclk)
+    if (!rst_fclk_n) run_sync <= 0;
+    else run_sync <= {run_sync[0], run};
+  wire running = run_sync[1];
+  wire loading;
+  // USB port 1 is player 1. Dim all five LEDs to 25% duty cycle.
+  wire [1:0] connected, report_type;
+  wire full_report, report_port;
+  wire       audio_ce;
+  reg  [1:0] pad_seen = 0;
+  reg  [1:0] led_pwm = 0;
+  always @(posedge hclk) if (audio_ce) led_pwm <= led_pwm + 1'b1;
+  assign led = {pad_seen[1], pad_seen[0], running, loading, ready} & {5{led_pwm == 0}};
+
+  wire [1:0] oe, dp, dm, gl, gr, gu, gd, ga, gb, gx, gy, gselect, gstart;
+  wire [7:0] extra;
+  wire [23:0] buttons, md_buttons;
+  assign usb_pull_dp = 0;
+  assign usb_pull_dn = 0;
+  usb_hid_host #(
+      .PORTS(2),
+      .FULL_SPEED(1),
+      .KEYBOARD_SUPPORT(0),
+      .MOUSE_SUPPORT(0),
+      .GAME_SUPPORT(1),
+      .SWAP_AB_XY(0),
+      .MEMORY_FILE("usb_hid_host_rom.mem")
+  ) usb (
+      .clk           (uclk),
+      .reset         (!rst_uclk_n),
+      .usb_dp_i      (usb_dp),
+      .usb_dm_i      (usb_dn),
+      .usb_dp_o      (dp),
+      .usb_dm_o      (dm),
+      .usb_oe        (oe),
+      .port_connected(connected),
+      .full_report   (full_report),
+      .report_port   (report_port),
+      .typ           (report_type),
+      .game_l        (gl),
+      .game_r        (gr),
+      .game_u        (gu),
+      .game_d        (gd),
+      .game_a        (ga),
+      .game_b        (gb),
+      .game_x        (gx),
+      .game_y        (gy),
+      .game_sel      (gselect),
+      .game_sta      (gstart),
+      .game_extra    (extra),
+      .rom_b_clk     (1'b0),
+      .rom_b_en      (1'b0),
+      .rom_b_we      (1'b0),
+      .rom_b_addr    (11'b0),
+      .rom_b_din     (8'b0)
+  );
+  for (genvar p = 0; p < 2; p = p + 1) begin : ports
+    assign usb_dp[p] = oe[p] ? dp[p] : 1'bz;
+    assign usb_dn[p] = oe[p] ? dm[p] : 1'bz;
+    // Enumeration alone also succeeds for non-gamepad USB devices.
+    always @(posedge uclk)
+      if (!rst_uclk_n || !connected[p]) pad_seen[p] <= 0;
+      else if (full_report && report_port == p && report_type == 2'b11) pad_seen[p] <= 1;
+    // Match SNESTang on IcePi. USB port 1 is player 1 in the menu and game.
+    wire c = |extra[4*p+:2];  // RT (M30 C) or R
+    wire z = |extra[4*p+2+:2];  // LT (M30 Z) or L
+    // SERV order follows the USB host button labels.
+    assign buttons[12*(1-p)+:12] = {
+      c, z, gx[p], ga[p], gr[p], gl[p], gd[p], gu[p], gstart[p], gselect[p], gy[p], gb[p]
+    };
+    // MiSTer order: Z Y X Mode Start C B A Up Down Left Right.
+    assign md_buttons[12*(1-p)+:12] = {
+      z, gy[p], gx[p], gselect[p], gstart[p], c, gb[p], ga[p], gu[p], gd[p], gl[p], gr[p]
+    };
+  end
+  reg [23:0] menu_meta, menu_buttons, pad_meta, pad_buttons;
+  always @(posedge mclk) begin
+    menu_meta    <= buttons;
+    menu_buttons <= menu_meta;
+  end
+  always @(posedge fclk) begin
+    pad_meta    <= md_buttons;
+    pad_buttons <= pad_meta;
+  end
+  wire overlay, flash_clk, abort_load, valid, accept, rv_valid, rv_ready;
+  wire [7:0] osd_x, osd_y, byte_in;
+  wire [14:0] osd_color;
+  wire [22:0] rv_addr;
+  wire [31:0] rv_wdata, rv_q;
+  wire [3:0] rv_we;
+  iosys_serv #(
+      .CORE_ID(4),
+      .COLOR_LOGO(15'b11111_11001_01011),  // Ice blue, BGR555
+      .FREQ(21428571)
+  ) iosys (
+      .clk             (mclk),
+      .hclk            (hclk),
+      .resetn          (!serv_reset),
+      .hresetn         (rst_hclk_n),
+      .overlay         (overlay),
+      .overlay_x       (osd_x),
+      .overlay_y       (osd_y),
+      .overlay_color   (osd_color),
+      .joy1            (menu_buttons[11:0]),
+      .joy2            (menu_buttons[23:12]),
+      .rom_loading     (loading),
+      .abort_load      (abort_load),
+      .fm_port0        (fm_port0),
+      .rom_mask        (rom_mask),
+      .rom_do          (byte_in),
+      .rom_do_valid    (valid),
+      .rom_do_ready    (accept),
+      .rv_valid        (rv_valid),
+      .rv_ready        (rv_ready),
+      .rv_addr         (rv_addr),
+      .rv_wdata        (rv_wdata),
+      .rv_wstrb        (rv_we),
+      .rv_rdata        (rv_q),
+      .flash_spi_cs_n  (flash_spi_cs_n),
+      .flash_spi_miso  (flash_spi_miso),
+      .flash_spi_mosi  (flash_spi_mosi),
+      .flash_spi_clk   (flash_clk),
+      .flash_spi_wp_n  (flash_spi_wp_n),
+      .flash_spi_hold_n(flash_spi_hold_n),
+      .uart_tx         (UART_TXD),
+      .uart_rx         (1'b1),
+      .sd_clk          (sd_clk),
+      .sd_cmd          (sd_cmd),
+      .sd_dat0         (sd_dat0),
+      .sd_dat1         (sd_dat1),
+      .sd_dat2         (sd_dat2),
+      .sd_dat3         (sd_dat3)
+  );
+  USRMCLK flash (
+      .USRMCLKI (flash_clk),
+      .USRMCLKTS(flash_spi_clk_ts)
+  )  /* synthesis syn_noprune=1 */;
+
+  wire host_req, host_ack, req, done;
+  wire [23:0] host_addr;
+  wire [21:0] addr;
+  wire [15:0] host_data, host_q, wdata, rdata;
+  wire [1:0] host_we, we;
+  md_host host (
+      .clk       (mclk),
+      .reset     (!rst_mclk_n),
+      .s0_n      (s0_n),
+      .serv_reset(serv_reset),
+      .loading   (loading),
+      .abort_load(abort_load),
+      .valid     (valid),
+      .accept    (accept),
+      .byte_in   (byte_in),
+      .run       (run),
+      .rv_valid  (rv_valid),
+      .rv_addr   (rv_addr),
+      .rv_data   (rv_wdata),
+      .rv_we     (rv_we),
+      .rv_ready  (rv_ready),
+      .rv_q      (rv_q),
+      .req       (host_req),
+      .addr      (host_addr),
+      .data      (host_data),
+      .we        (host_we),
+      .ack       (host_ack),
+      .q         (host_q)
+  );
+  md_sdram ram (
+      .clk      (fclk),
+      .reset    (!rst_sdram_n),
+      .ready    (ready),
+      .req      (req),
+      .addr     (addr),
+      .wdata    (wdata),
+      .we       (we),
+      .done     (done),
+      .rdata    (rdata),
+      .host_req (host_req),
+      .host_addr(host_addr),
+      .host_data(host_data),
+      .host_we  (host_we),
+      .host_ack (host_ack),
+      .host_q   (host_q),
+      .dq       (IO_sdram_dq),
+      .a        (O_sdram_addr),
+      .ba       (O_sdram_ba),
+      .dqm      (O_sdram_dqm),
+      .cs_n     (O_sdram_cs_n),
+      .ras_n    (O_sdram_ras_n),
+      .cas_n    (O_sdram_cas_n),
+      .we_n     (O_sdram_wen_n),
+      .cke      (O_sdram_cke)
+  );
+
+  wire [23:0] rgb;
+  wire hs, vs, de, h40, pixel;
+  wire [15:0] left, right;
+  md_chip chip (
+      .clk     (fclk),
+      .reset   (!running),
+      .fm_port0(fm_port0),
+      .rom_mask(rom_mask),
+      .joy1    (pad_buttons[11:0]),
+      .joy2    (pad_buttons[23:12]),
+      .req     (req),
+      .req_addr(addr),
+      .req_data(wdata),
+      .req_we  (we),
+      .done    (done),
+      .rdata   (rdata),
+      .late    (),
+      .rgb     (rgb),
+      .hsync   (hs),
+      .vsync   (vs),
+      .active_h(de),
+      .h40     (h40),
+      .pixel   (pixel),
+      .audio_l (left),
+      .audio_r (right)
+  );
+  md_video video (
+      .clk      (fclk),
+      .hclk     (hclk),
+      .hclk5    (hclk5),
+      .reset    (!rst_hclk_n),
+      .running  (running),
+      .pixel    (pixel),
+      .rgb      (rgb),
+      .hsync    (hs),
+      .vsync    (vs),
+      .de       (de),
+      .h40      (h40),
+      .left     (left),
+      .right    (right),
+      .audio_ce (audio_ce),
+      .overlay  (overlay),
+      .osd_x    (osd_x),
+      .osd_y    (osd_y),
+      .osd_color(osd_color),
+      .tmds     (tmds_d_p),
+      .tmds_clk (tmds_clk_p)
+  );
+endmodule
+// @formatter: verible

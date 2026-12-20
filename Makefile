@@ -1,0 +1,95 @@
+SHELL := /bin/bash
+BOARD := boards/icepi-zero
+PROJECT := build/icepi-zero$(MD_SUFFIX)
+# Use the known xPack installation if present, or a compiler on PATH.
+XPACK := toolchain/xpack-riscv-none-elf-gcc-15.2.0-1/bin/riscv-none-elf
+LOCAL_GCC := $(firstword $(wildcard $(XPACK)-gcc ../snestang-firmware-picorv32/$(XPACK)-gcc))
+RISCV ?= $(if $(LOCAL_GCC),$(abspath $(LOCAL_GCC:-gcc=)),riscv-none-elf)
+export RISCV
+.DEFAULT_GOAL := help
+.PHONY: help prepare route check-fx68k
+help:
+	@echo "make firmware | prepare | map | route | bit | report | timing | test | dma | vram-ebr | vram-modes"
+
+.PHONY: test boot stream report timing memory vram vram-ebr vram-modes fm chip dma rom-dma video firmware loader regfile pads map bit
+
+test: check-fx68k stream pads memory vram regfile loader fm chip video
+
+pads:
+	@mkdir -p build
+	iverilog -g2012 -i -s pads_tb -o build/pads_tb rtl/{top,md_chip,pad_io}.sv \
+	    usb_hid_host/rtl/{hid,usb_hid_host}.sv test/pads_tb.sv
+	vvp build/pads_tb
+
+regfile:
+	@mkdir -p build
+	iverilog -g2012 -s regfile_tb -o build/regfile_tb rtl/md_regfile.sv test/regfile_tb.sv
+	vvp build/regfile_tb
+
+memory:
+	@mkdir -p build
+	iverilog -g2012 -s $@_tb -o build/$@_tb rtl/{rst_sync,md_host,md_sdram}.sv test/{sdram_model,memory_tb}.sv
+	vvp build/$@_tb
+
+ECP5_LIB ?= $(HOME)/lscc/diamond/3.14/cae_library/simulation/verilog/ecp5u
+vram: VRAM_MODELS = -DMD_BEHAVIORAL
+vram-ebr: VRAM_MODELS = "$(ECP5_LIB)"/{GSR,PUR,DP16KD,PDPW16KD}.v
+vram vram-ebr:
+	@mkdir -p build
+	iverilog -g2012 -s vram_tb -o build/$@_tb $(VRAM_MODELS) rtl/vram.sv test/vram_tb.sv
+	vvp build/$@_tb
+
+vram-modes:
+	bash test/chip.sh modes
+
+chip fm video:
+	bash test/$@.sh
+
+dma:
+	bash test/chip.sh sweep
+
+rom-dma:
+	bash test/chip.sh rom
+
+check-fx68k:
+	python3 tools/patch_fx68k.py --check
+
+firmware:
+	@mkdir -p build/firmware
+	$(MAKE) -C build/firmware -f ../../firmware/Makefile firmware.bin
+
+boot: firmware
+	bash test/boot.sh
+
+stream: boot
+	$(MAKE) -C build/firmware -f ../../test/stream.mk stream.bin
+	cd build/board-boot/impl && ../sim/Vboot_tb +stream
+
+report:
+	python3 $(BOARD)/report.py $(PROJECT)
+
+DIAMOND_BIN ?= $(HOME)/lscc/diamond/3.14/bin/lin64
+timing:
+	@cd $(PROJECT)/impl && \
+	test md_impl.ncd -nt md_impl_map.ncd && grep -q 'PAR_SUMMARY::Number of unrouted conns = 0' md_impl.par || \
+	{ echo "No completed route for this map"; exit 1; }
+	@cd $(PROJECT)/impl && \
+	if ! command -v trce >/dev/null; then bindir="$(DIAMOND_BIN)"; source "$$bindir/diamond_env" || exit 1; fi; \
+	trce -e 32000 -fullname -sethld -clockdomain -sp 6 -sphld m -o paths.twr md_impl.ncd md_impl.prf > paths.log 2>&1 || \
+	{ tail -15 paths.log; exit 1; }
+	python3 $(BOARD)/timing.py $(PROJECT)/impl/paths.twr
+
+loader:
+	@mkdir -p build
+	sed -n '/^int loadmd(int rom) {/,/^}/p' firmware/firmware.c > build/loadmd.inc
+	$(CC) -std=c11 -O2 -Wall -Wextra -Werror -I. -Ibuild test/loader.c -o build/loader
+	build/loader
+
+prepare:
+	python3 $(BOARD)/prepare.py
+
+map route:
+	$(BOARD)/diamond.sh $@
+
+bit:
+	$(BOARD)/build.sh --no-load

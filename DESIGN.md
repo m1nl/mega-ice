@@ -1,0 +1,324 @@
+# MegaIce design notes
+
+## Firmware and cartridge loading
+
+MegaIce and SNESTang use the same [TangCore firmware](firmware).
+At startup, SERV reads the core ID at `0x40000060`. ID 4 selects the
+Mega Drive menu and loader. ID 2 selects the SNES menu and loader.
+
+The [on-screen display](rtl/iosys/textdisp.v) has 32 columns and 28 rows
+of 8×8 characters. The firmware centers the greeting on row 10 using
+`(32 - strlen(welcome)) / 2` as the starting column. File names and
+status messages start at column 2, leaving 30 characters per line.
+The FPGA scales the 256×224 display to 1024×672 using 4× horizontal
+and 3× vertical replication. It sets the menu text to cool off-white (`#E0E8F0`) and the cursor and MegaIce logo to
+ice blue (`#58C8F8`). When preparing the board project, `prepare.py` runs
+`tools/logo_bin_to_hex.py` on [megaice.txt](boards/icepi-zero/megaice.txt) to pack
+the 72×14 pixels into 126 bytes of the existing display RAM.
+
+At boot, the FPGA copies 256 KiB from SPI flash offset **0x500000**
+into SDRAM for SERV. The firmware Makefile checks the binary against
+this limit (`FIRMWARE_SIZE=262144`).
+
+The Mega Drive loader accepts raw `.bin`, `.md` and `.gen` files
+case-insensitively. The size must be even and between 2 bytes and
+4 MiB. It pads a final half-word with FF bytes. Use big-endian images
+starting at file offset zero. Copier headers, interleaved SMD and Master
+System games are unsupported.
+
+The Mega Drive and SNES loaders share `ROM_READ_CHUNK` (64 KiB) and
+`reg_romload_stream` at `0x80000000`. The loader buffers the first 512
+bytes once for header inspection and sends them through the data port.
+FatFs streams all remaining complete sectors directly to the ROM port.
+Only a trailing partial sector needs the buffer again. The bottom menu
+row shows loaded and total KiB plus a 16-cell progress bar.
+
+After a successful file close, SERV writes 16,384 zero words of 32 bits
+each to `0x400000–0x40FFFF` before committing the load. During loading,
+address bit 22 selects SDRAM bank 2 for the upper 4 MiB of SERV's address
+space. The loader uses only the first 64 KiB of this window. The lower
+4 MiB remains in bank 1 for firmware, stack and data. A failed transfer
+skips the clear. Outside loading all 8 MiB map to bank 1, so SERV and
+the running console use different banks. Z80 RAM still initializes to zero.
+
+SERV writes the control register at `0x40000030` on its external bus.
+Value 1 starts a load and 2 aborts it. A 32-bit store with bits 1:0
+clear commits the cartridge during loading. Bit 2 selects port-zero-only
+FM status refresh. Bits 13:8 hold the six-bit cartridge page mask.
+The host waits for the final SDRAM write before releasing the core.
+A failed transfer keeps the console in reset.
+
+The loader rounds the ROM size up to a power of two with a 64 KiB minimum.
+It sends the number of 64 KiB pages minus one as the mask. Cartridge reads
+by the 68000 and VDP DMA apply the mask to byte address bits A21–A16.
+For example, a 512 KiB ROM repeats eight times across the 4 MiB window.
+The lower 16 address bits, loader writes and work RAM addresses are
+unchanged. As with [MiSTer's mask](https://github.com/MiSTer-devel/MegaDrive_MiSTer/blob/c6efd166c6fb960d82eafba8de8451b73ecaab40/rtl/cartridge.sv#L135),
+bytes between the file end and the rounded boundary are undefined apart
+from the final half-word padding. A 3 MiB file has a 4 MiB window.
+
+The firmware compares eight bytes starting at ROM offset `0x183` against
+[MiSTer's six IDs](https://github.com/MiSTer-devel/MegaDrive_MiSTer/blob/c6efd166c6fb960d82eafba8de8451b73ecaab40/rtl/cartridge.sv#L849) for Hellfire,
+Daisenpu/Twin Hawk and Tecmo World Cup. Those games refresh the status
+latch only at Z80 address `$4000`. All other games refresh it at any of
+`$4000` through `$4003`. This setting has no effect on HDMI packet timing.
+
+## Clocks and memory
+
+The 50 MHz oscillator feeds two PLLs in series. The first produces
+60 MHz for USB, 21.429 MHz for SERV and 85.714 MHz for the second PLL.
+The latter produces 107.378 MHz for the console and SDRAM, 75.165 MHz for
+HDMI pixels and 375.824 MHz for DDR serialization. The VDP and arbiter
+advance on the 2× master clock. Both CPUs use this clock with opposite
+phase enables from the chipset. Effective rates are 7.670 MHz for fx68k
+and 3.579 MHz for T80pa. The whole chipset cannot be slowed with a CPU
+timing exception.
+
+The [T80pa wrapper](T80/T80pa.vhd#L63) runs in standard Z80 mode.
+The [board adapter](Nuked-MD-FPGA/md_board.v#L579) compares the current
+and next VDP `ZCLK` levels to generate `CEN_p` and `CEN_n` on `fclk`.
+The rising phase advances the CPU. The falling phase samples WAIT and
+latches read data in T3. Separate phases preserve the bus strobes and
+the 68000 bus handoff without a separate FPGA clock for the Z80.
+
+The MegaIce VDP keeps external reset immediate. The
+software test reset (select `$0F00` at `$C00018`, then write `$C0001C`)
+asserts and releases one `fclk` tick later than upstream, about 9.31 ns.
+This keeps the combinational test address decoder off the VDP reset tree.
+
+The Z80 clock selector uses the stored `reg_test1[0]` bit. With test
+register `$0100` selected at `$C00018`, a write to `$C0001C` changes the
+clock selection one `fclk` tick later than upstream. This removes the
+write decoder and live bus data from the T80 clock enable path. External
+reset still selects the normal Z80 divider immediately. The chip test
+checks the predicted and actual Z80 clock against the selected divider
+on each tick after startup.
+
+The VDP's two video dividers advance on alternating master ticks. The
+MegaIce VDP combines each pair of master and slave latches into one
+register and keeps both reset phases. The chip test compares the result
+to the original five cells on every clock.
+
+The HDMI output uses 1,596 by 786 total pixels at a 7:10 pixel-to-core
+clock ratio. Three output lines take 6,840 core ticks, giving a custom
+1280×720 mode at about 59.918 Hz. The VDP synchronizes the HDMI frame
+once per field. A 960×720 viewport centers the 224-line NTSC game image
+between 160-pixel sidebars. The nearest-neighbor scaler reads source
+row `floor(y × 14/45)` and column `floor(x × 4/15)` for H32 or
+`floor(x / 3)` for H40. The SERV menu keeps its 1024×672 integer scale.
+Reading 224 rows takes 240 input line periods. The writer starts one
+row ahead, so the 8,192-word ring has room for the 17-row lead at
+the end of the image. Each source row starts on a 320-word stride.
+
+The TMDS serializer uses the extra register stage from Minimig FleaOhm
+commit `04de420`. All three data lanes and the forwarded clock delay
+each pair by one additional 375.825 MHz cycle before the output registers.
+
+The YM3438 multiplexes its output over 24 slots of 84 clocks each.
+The mixer accumulates the combined stereo FM and PSG signals over
+2,016 clocks and divides by 1,024, giving a gain of 63/32 relative
+to the scan average. Each channel saturates at the signed 16-bit
+limits to prevent wraparound.
+The HDMI audio path samples the latest complete scan at 48 kHz.
+The first VDP frame after loading a game can restart the HDMI raster
+inside a packet. The packet assembler clears its five-bit counter outside
+each data island, as in Minimig commit `2485a51`. Without that clear,
+the next island could start partway through a packet and audio could
+stay silent across subsequent game loads.
+
+| SDRAM bank | Client | Contents |
+| --- | --- | --- |
+| 0 | loader while reset, console while running | Up to 4 MiB of big-endian cartridge words |
+| 1 | flash loader and SERV | 8 MiB little-endian address space, lower 4 MiB during cartridge loading |
+| 2 | SERV during loading, console while running | 64 KiB 68000 work RAM |
+| 3 | unused | Available for expansion |
+
+The SDRAM controller interleaves console and host ACT commands at phases
+0 and 4 of eight clocks. CAS follows two clocks later with auto-precharge.
+At phase 2 the controller registers the early and forced refresh
+thresholds. It reserves a quiet host slot before a possible REF. At
+phase 0 a pending console request takes priority over an early REF,
+including a request that arrived after the reservation. The controller
+retries in eight clocks and skips the host slot after REF for recovery.
+Consecutive refreshes are 728 clocks apart when idle and at most
+808 clocks apart under continuous console traffic.
+The controller registers the write data and
+tri-state control on every clock so each pin can use both output registers.
+Only the selected write slot drives DQ. The 68000 waits for DTACK when
+required. The VDP samples DMA data on a fixed schedule. Cartridge and
+work RAM DMA both use the early VDP output-enable window to request
+data. The original memory strobes still gate work RAM data onto VD.
+SDRAM clock forwarding, DQ input margin, refresh behavior
+under load and the CDC assumptions need hardware validation.
+
+The [registered VRAM](VRAM.md) stores 64 KiB in 32 dual-port EBRs.
+The random port accesses one byte at a time. The second port copies
+eight bytes per tick into two more EBRs for the 256-byte serial row
+snapshot. Z80 RAM stays in
+four EBRs. The fx68k register file uses three true dual-port EBRs, one
+per low byte, middle byte and high word. T4 registers both addresses.
+The EBRs read continuously, so the selected values appear one clock after
+T4. T1 samples the outputs. T3 writes both ports with Y priority per lane.
+
+The YM3438 uses circular distributed RAM for selected two-phase histories.
+The FM simulation defines `MD_FM_REFERENCE` for one run and compares those
+original shift chains with the optimized output cycle by cycle.
+
+## Timing checks
+
+The [IcePi constraints](boards/icepi-zero/constraints) use separate files.
+The SDC contains RTL names. The LPF contains mapped names. For the
+register file, keep the SDC selector at `rf.words*`. Matching every cell
+under `rf` prevents block RAM inference in this Synplify version.
+The early RTL checker can report two missing paths before memory
+inference. Check the final mapper section of the SRR, the three DP16KD
+instances in the area report and all six ASIC preferences in the PRF.
+The LPF explicitly names each EBR. Recheck these names after changing
+the RTL or toolchain.
+
+The two-clock EBR output allowance needs at least three clocks from T4
+to T1. The instruction register and microcode addresses both update on
+T1. Synplify sees `nanoAddr` where Diamond uses `orgBase*_dreg` for the
+upper address bits. The selected T4 register controls feed T2 bus registers
+after T1. The ALU operand and CCR paths are T3 to T3. The ALU operation code
+launches at T4 and both flag registers sample at T3. The two 2× paths
+from `nanoLatch` to `pswCcr` and `ccrCore` also cover error clears.
+A normal load or an error clear requires Phi1. Only Phi2 can advance
+T1 to T2, and external reset forces T0. This rules out a T3 capture
+on the clock immediately after either kind of write.
+
+The YM3438 groups in `constraints/fm.sdc` and `constraints/fm.lpf` cover
+specific c2 launches and c1 captures. The phase generator leaves at least
+one intervening tick.
+
+The T80 rules select CEN-qualified register families. Diamond's LPF
+wildcards cross hierarchy boundaries, so `u0/R*` includes the register
+file. Synplify's `u0.*` stops at the instance. The SDC names
+`u0.Regs.Regs*` explicitly for both launches and captures. When updating
+T80, check the matched registers in `impl/md_impl_synplify.lpf` and the
+multicycle groups in TRACE. Keep the full-rate NMI detector, incoming
+data, bus wrapper and clock enable generators at single-cycle timing.
+
+The [HDMI placement constraints](boards/icepi-zero/constraints/clocks.lpf)
+keep each two-bit `shift_r` stage with its `out` registers in a 2×2 group
+near the right-edge DDR outputs. The forwarded clock has its own group
+for `clk_shift_r` and `clk_out`. All four groups use non-exclusive regions.
+
+The HDMI word-load multicycle applies to transfers from the TMDS
+encoders. Both `shift → shift_r` and `shift_r → out` must meet one
+`hclk5` cycle (2.661 ns), as must the corresponding clock paths.
+After routing, check all four `tmds_*_out` groups in `md_impl.prf`
+and review setup and hold in TRACE.
+
+The console and SDRAM controller share `fclk`. A console request just before
+phase 0 can be accepted at the next edge. The console can consume the read
+result on the first edge after `done` rises. Neither transfer has an extra
+cycle guaranteed by the eight-clock slot schedule.
+
+Only the SDRAM reset synchronizer uses the two PLL lock outputs.
+After both lock, three `fclk` edges release the controller to perform
+power-up initialization. Its registered `ready` output releases the
+console, SERV bridge, HDMI (including menu rendering) and USB through
+separate three-stage synchronizers in their own clock domains. Loss
+of lock restarts the controller and dropping `ready` resets its clients.
+
+S0 and cartridge reloads leave SDRAM refresh, HDMI and USB running.
+On S0 the bridge finishes the current transfer, including both halves
+of a 32-bit access, and retains the request toggle. Clearing just that
+toggle could generate an extra SDRAM transaction. The bridge drops
+`run` at least one SERV clock before resetting SERV so that the console
+stops before the cartridge settings clear.
+
+The request logic compares the cartridge and work RAM addresses with the
+last request in parallel. The cartridge select chooses the launch decision
+and the address to store. This keeps the select out of the comparison
+without delaying DTACK or changing how repeated VDP DMA reads are handled.
+
+SERV and the flash loader use `mclk`. The bridge allows one outstanding
+16-bit transfer. The host toggles its request and the controller toggles
+its acknowledgement on completion. Both controls pass through two
+receiver registers. SERV holds address, write strobes and active data
+until ready. Flash holds each byte between strobes. The cartridge loader
+assembles a big-endian word and advances its address after acknowledgement.
+
+The earliest payload capture is two receiver periods after the first
+synchronizer sample. The LPF and SDC use a 15 ns maximum delay toward
+SDRAM and 40 ns on the return, inside the 18.62 ns and 93.33 ns minimum
+windows. The request, acknowledgement and run synchronizer inputs and
+asynchronous reset inputs are exempted between these domains. Inspect
+the mailbox preferences in TRACE after changing either the bridge or the host.
+
+The ROM mask and FM mode go directly from SERV to the console. Both
+registers update together on commit while the console is in reset.
+Starting or aborting a load preserves the previous settings. The host
+raises `run` on a later SERV edge. Two `fclk` synchronizer stages and
+131,071 startup ticks precede console execution. The LPF and SDC false
+paths from these seven configuration bits rely on the settings remaining
+constant throughout execution. Cartridge address and data paths still
+have their normal timing requirements.
+
+On each cartridge start, the console memory interface stays in reset
+for three more `fclk` edges after `chip/initializing` falls. During this
+interval it blocks DTACK, suppresses new requests and holds the payload.
+The five 3× rules in `cpu.lpf` and `cpu.sdc` cover only paths from
+`initializing` to the guarded request registers. Reset assertion, the
+hold shift register and ordinary bus transfers keep single-cycle timing.
+
+The chip regression executes 1,200 VDP test-clock switches using 68000
+writes to `$C00018` and `$C0001C`. In the default H32 test the shortest
+observed gap between T80 enables rose from 3 to 5 `fclk` ticks with the
+registered selector. The minimum fx68k gaps remained 7 ticks from T4 to
+T1 and 28 from T1 to T1. The regular 30-clock Z80 period does not apply
+while switching clocks. The T80 constraints retain the 3-clock allowance
+because the test covers a limited set of switch phases.
+
+## Tests
+
+`make -j3 test` uses Icarus Verilog, Verilator, GHDL with
+synthesis support, a host C/C++ toolchain and the firmware compiler.
+Individual Make targets can be run separately.
+
+| Target | Checks |
+| --- | --- |
+| `pads` | M30 and XInput, menu buttons, five LEDs and PWM, both players, six-button handshake, timeout and floating TH |
+| `regfile` | 20,000 dual-port writes, including collisions and mixed byte masks |
+| `memory` | PLL and SDRAM startup, four reset domains, S0 during a write, continuous refresh, concurrent traffic at 456:91, toggle spacing, payload stability, byte masks, WRAM selection, load and abort |
+| `vram` | Registered reads, serial snapshot, interrupted transfer, repeated writes and column wrap |
+| `vram-ebr` | Same VRAM checks with Diamond's ECP5 primitive models |
+| `vram-modes` | Live H32/H40 switches, row copy timing and data on both VRAM ports |
+| `fm` | Compares 125,000 clocks of original and optimized FM traces and tests all four ports in both status modes |
+| `chip` | VDP dividers, reset, CPU enables, 68000 reads and writes, 1,024-word ROM and work RAM DMA, all seven mirror sizes, Z80 handoff and execution |
+| `dma` | Optional sweep of both DMA sources, H32 and H40, and all eight SDRAM phase offsets. Checks the FIFO and final VRAM contents |
+| `rom-dma` | Optional local ROM run with VDP DMA checks at the FIFO. Supply a raw, even-length image up to 4 MiB |
+| `video` | Every pixel in both 960×720 modes, sidebars, menu coordinates, repeating stereo DAC slots and HDMI packet recovery at 256 possible restart positions |
+| `loader` | Extensions, progress, all six FM IDs, ROM mask boundaries, sector and chunk boundaries, size limits, tail padding, short reads and errors |
+| `boot` | S0 during the first SPI flash write, firmware through SPI flash pins, byte-for-byte SDRAM verification, SERV core ID read and first SD clock |
+| `stream` | Runs `boot`, then loads BIN, MD and GEN from a simulated FAT12 card and checks all WRAM writes, ROM data, menu writes and the timing of mask and FM mode changes |
+
+The chip simulation converts T80pa to Verilog with GHDL. It suppresses
+Verilator's unique-case startup assertions and mixed assignment diagnostic
+for the upstream fx68k decode logic. The testbench checks remain active.
+The video simulation specializes two HDMI audio constants for Verilator.
+Icarus checks the serialized data and clock pairs at the DDR inputs across
+five reset phases. The stream test links the production
+loader, FatFs and I/O functions with a test entry point and SD sector
+provider. The test image `stream.bin` is for simulation only.
+
+To check a local cartridge, run the following from the repository root.
+The test loads the image straight into the SDRAM model and boots the
+console with idle controllers. It skips SERV, the SD card and HDMI.
+
+```sh
+make rom-dma ROM="/absolute/path/to/game.md" CYCLES=300000000 PHASE=0
+```
+
+`PHASE` delays console reset release by 0 to 7 SDRAM clocks. The default
+300 million clocks cover about 2.8 seconds of console time. A run with
+no completed DMA writes fails the coverage check. For each cartridge
+or work RAM sample, the monitor records the source word when the VDP
+input latch opens. It counts an initial bus mismatch in `early_misses`
+and checks the stored word after the selected FIFO write enable drops.
+A FIFO mismatch fails the test. The `deferred` count records early
+refresh reservations yielded to pending requests during DMA. A nonzero
+count alone says nothing about data integrity. These simulations do
+not include routed FPGA delays.

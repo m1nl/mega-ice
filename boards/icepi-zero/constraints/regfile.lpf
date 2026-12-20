@@ -1,0 +1,7 @@
+# fx68k RF launches one clock after T4. Only T1 samples the pre-bus registers.
+MULTICYCLE FROM ASIC "chip/board/m68k/excUnit/rf/words_words_0_0" PIN "*" TO CELL "chip/board/m68k/excUnit/preAb*" 2X ;
+MULTICYCLE FROM ASIC "chip/board/m68k/excUnit/rf/words_2_words_2_0_0" PIN "*" TO CELL "chip/board/m68k/excUnit/preAb*" 2X ;
+MULTICYCLE FROM ASIC "chip/board/m68k/excUnit/rf/words_4_words_4_0_0" PIN "*" TO CELL "chip/board/m68k/excUnit/preAb*" 2X ;
+MULTICYCLE FROM ASIC "chip/board/m68k/excUnit/rf/words_words_0_0" PIN "*" TO CELL "chip/board/m68k/excUnit/preDb*" 2X ;
+MULTICYCLE FROM ASIC "chip/board/m68k/excUnit/rf/words_2_words_2_0_0" PIN "*" TO CELL "chip/board/m68k/excUnit/preDb*" 2X ;
+MULTICYCLE FROM ASIC "chip/board/m68k/excUnit/rf/words_4_words_4_0_0" PIN "*" TO CELL "chip/board/m68k/excUnit/preDb*" 2X ;

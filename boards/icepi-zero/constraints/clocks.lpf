@@ -1,0 +1,81 @@
+FREQUENCY NET "mclk" 21.4286 MHz ;
+FREQUENCY NET "uclk" 60 MHz ;
+FREQUENCY NET "fclk" 107.38635 MHz ;
+FREQUENCY NET "hclk" 75.165 MHz ;
+FREQUENCY NET "hclk5" 375.825 MHz ;
+# Status LEDs have no external timing requirement.
+BLOCK PATH TO PORT "led[*]" ;
+# Exclude the dimmer feedback and enable. Keep audio capture timed.
+BLOCK PATH TO CELL "led_pwm[*]" ;
+# These two USB report flags only drive the player LEDs.
+BLOCK PATH TO CELL "ports*pad_seen[*]" ;
+# S0 is asynchronous. Keep the host button synchronizer stages timed.
+BLOCK PATH FROM PORT "s0_n" ;
+# The console and SDRAM share fclk. Keep the two stages of each
+# SERV-to-console synchronizer timed locally.
+BLOCK PATH FROM CELL "host/req" TO CELL "ram/sync_req[0]" ;
+BLOCK PATH FROM CELL "host/run" TO CELL "run_sync[0]" ;
+BLOCK PATH FROM CELL "ram/host_ack" TO CELL "host/ack_sync[0]" ;
+# Only asynchronous assertion crosses domains. Time each release chain locally.
+BLOCK PATH FROM CELL "ram/ready" TO CELL "resets/mclk_sync[*]" ;
+BLOCK PATH FROM CELL "ram/ready" TO CELL "resets/uclk_sync[*]" ;
+# Cartridge settings change only at commit, while the console is in reset.
+BLOCK PATH FROM CELL "iosys/fm_port0" ;
+BLOCK PATH FROM CELL "iosys/rom_mask[*]" ;
+# The payload is held until acknowledgement. The earliest capture is two
+# receiver periods later (18.62 ns and 93.33 ns). MAP also names the
+# packed port registers ram_aio, ram_baio and ram_dataio.
+MAXDELAY FROM CELL "iosys/*" TO CELL "ram*" 15.000 NS ;
+MAXDELAY FROM CELL "host/*" TO CELL "ram*" 15.000 NS ;
+MAXDELAY FROM CELL "ram/host_q*" TO CELL "host/rv_q*" 40.000 NS ;
+BLOCK PATH FROM CLKNET "uclk" TO CLKNET "mclk" ;
+BLOCK PATH FROM CLKNET "uclk" TO CLKNET "fclk" ;
+BLOCK PATH FROM CLKNET "mclk" TO CLKNET "hclk" ;
+BLOCK PATH FROM CLKNET "fclk" TO CLKNET "hclk" ;
+CLOCK_TO_OUT PORT "O_sdram_addr*" OUTPUT_DELAY 1.5 ns MIN 0.8 ns CLKNET "fclk" CLKOUT PORT "O_sdram_clk" CLK_OFFSET 0.5 X ;
+CLOCK_TO_OUT PORT "O_sdram_ba*" OUTPUT_DELAY 1.5 ns MIN 0.8 ns CLKNET "fclk" CLKOUT PORT "O_sdram_clk" CLK_OFFSET 0.5 X ;
+CLOCK_TO_OUT PORT "IO_sdram_dq*" OUTPUT_DELAY 1.5 ns MIN 0.8 ns CLKNET "fclk" CLKOUT PORT "O_sdram_clk" CLK_OFFSET 0.5 X ;
+CLOCK_TO_OUT PORT "O_sdram_dqm*" OUTPUT_DELAY 1.5 ns MIN 0.8 ns CLKNET "fclk" CLKOUT PORT "O_sdram_clk" CLK_OFFSET 0.5 X ;
+CLOCK_TO_OUT PORT "O_sdram_*_n" OUTPUT_DELAY 1.5 ns MIN 0.8 ns CLKNET "fclk" CLKOUT PORT "O_sdram_clk" CLK_OFFSET 0.5 X ;
+BLOCK PATH TO CELL "video/encoder/serializer/pixel_toggle_sync[0]" ;
+MULTICYCLE FROM CELL "video/encoder/tmds_gen*.tmds_channel/*" TO CELL "video/encoder/serializer/g_ser*.shift*" 2X ;
+
+# Keep each two-bit pipeline stage with its output pair near the right-edge
+# ODDRX1F. The transfer between these registers has one hclk5 cycle.
+REGION "tmds_blue_out_region" "R40C60D" 4 7 DEVSIZE ;
+UGROUP "tmds_blue_out" BBOX 2 2
+    BLKNAME "video/encoder/serializer/g_ser[0].shift_r[0]"
+    BLKNAME "video/encoder/serializer/g_ser[0].shift_r[1]"
+    BLKNAME "video/encoder/serializer/g_ser[0].out[0]"
+    BLKNAME "video/encoder/serializer/g_ser[0].out[1]" ;
+LOCATE UGROUP "tmds_blue_out" REGION "tmds_blue_out_region" ;
+
+REGION "tmds_green_out_region" "R38C60D" 3 7 DEVSIZE ;
+UGROUP "tmds_green_out" BBOX 2 2
+    BLKNAME "video/encoder/serializer/g_ser[1].shift_r[0]"
+    BLKNAME "video/encoder/serializer/g_ser[1].shift_r[1]"
+    BLKNAME "video/encoder/serializer/g_ser[1].out[0]"
+    BLKNAME "video/encoder/serializer/g_ser[1].out[1]" ;
+LOCATE UGROUP "tmds_green_out" REGION "tmds_green_out_region" ;
+
+REGION "tmds_red_out_region" "R33C60D" 4 7 DEVSIZE ;
+UGROUP "tmds_red_out" BBOX 2 2
+    BLKNAME "video/encoder/serializer/g_ser[2].shift_r[0]"
+    BLKNAME "video/encoder/serializer/g_ser[2].shift_r[1]"
+    BLKNAME "video/encoder/serializer/g_ser[2].out[0]"
+    BLKNAME "video/encoder/serializer/g_ser[2].out[1]" ;
+LOCATE UGROUP "tmds_red_out" REGION "tmds_red_out_region" ;
+
+REGION "tmds_clock_out_region" "R42C60D" 4 7 DEVSIZE ;
+UGROUP "tmds_clock_out" BBOX 2 2
+    BLKNAME "video/encoder/serializer/clk_shift_r[0]"
+    BLKNAME "video/encoder/serializer/clk_shift_r[1]"
+    BLKNAME "video/encoder/serializer/clk_out[0]"
+    BLKNAME "video/encoder/serializer/clk_out[1]" ;
+LOCATE UGROUP "tmds_clock_out" REGION "tmds_clock_out_region" ;
+# The NCO sample clock is asynchronous for timing analysis. Its data
+# is latched on the first pixel tick after each sample edge. The return
+# transfer and ACR counter each have a toggle synchronizer.
+FREQUENCY NET "video/clk_audio" 0.048 MHz ;
+BLOCK PATH FROM CLKNET "hclk" TO CLKNET "video/clk_audio" ;
+BLOCK PATH FROM CLKNET "video/clk_audio" TO CLKNET "hclk" ;

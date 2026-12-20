@@ -1,0 +1,18 @@
+[submodule "Nuked-MD-FPGA"]
+	path = Nuked-MD-FPGA
+	url = https://github.com/m1nl/Nuked-MD-FPGA.git
+[submodule "fx68k"]
+	path = fx68k
+	url = https://github.com/ijor/fx68k.git
+[submodule "T80"]
+	path = T80
+	url = https://github.com/mist-devel/T80.git
+[submodule "serv"]
+	path = serv
+	url = https://github.com/m1nl/serv.git
+[submodule "usb_hid_host"]
+	path = usb_hid_host
+	url = https://github.com/m1nl/usb_hid_host.git
+[submodule "firmware"]
+	path = firmware
+	url = https://github.com/m1nl/tangcore-firmware.git

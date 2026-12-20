@@ -1,0 +1,160 @@
+--- regfile.sv
++++ regfile.sv
+@@ -1173,32 +1173,7 @@
+ localparam REG_SSP = 16;
+ localparam REG_DT = 17;
+ 
+-	// Register file
+-	reg [15:0] regs68L[ 18];
+-	reg [15:0] regs68H[ 18];
+-
+-// synthesis translate off
+-	/*
+-		It is bad practice to initialize simulation registers that the hardware doesn't.
+-		There is risk that simulation would be different than the real hardware. But in this case is the other way around.
+-		Some ROM uses something like sub.l An,An at powerup which clears the register
+-		Simulator power ups the registers with 'X, as they are really undetermined at the real hardware.
+-		But the simulator doesn't realize (it can't) that the same value is substracting from itself,
+-		and that the result should be zero even when it's 'X - 'X.
+-	*/
+-	
+-	initial begin
+-		for( int i = 0; i < 18; i++) begin
+-			regs68L[i] <= '0;
+-			regs68H[i] <= '0;
+-		end
+-	end
+-	
+-	// For simulation display only
+-	wire [31:0] SSP = { regs68H[REG_SSP], regs68L[REG_SSP]};
+-	
+-// synthesis translate on
+-	
++    wire [31:0] rxData, ryData;
+ 
+ 	wire [15:0] aluOut;
+ 	wire [15:0] dbin;
+@@ -1334,8 +1309,8 @@
+ 		{dbhIdle, dblIdle, dbdIdle} = '0;
+ 
+ 		unique case( 1'b1)
+-		ryl2Dbd:				dbdMux = regs68L[ actualRy];
+-		rxl2Dbd:				dbdMux = regs68L[ actualRx];
++		ryl2Dbd:				dbdMux = ryData[15:0];
++		rxl2Dbd:				dbdMux = rxData[15:0];
+ 		Nanod.alue2Dbd:			dbdMux = alue;
+ 		Nanod.dbin2Dbd:			dbdMux = dbin;
+ 		Nanod.alu2Dbd:			dbdMux = aluOut;
+@@ -1344,8 +1319,8 @@
+ 		endcase
+ 	
+ 		unique case( 1'b1)
+-		rxl2Dbl:				dblMux = regs68L[ actualRx];
+-		ryl2Dbl:				dblMux = regs68L[ actualRy];
++		rxl2Dbl:				dblMux = rxData[15:0];
++		ryl2Dbl:				dblMux = ryData[15:0];
+ 		Nanod.ftu2Dbl:			dblMux = ftu;
+ 		Nanod.au2Db:			dblMux = auReg[15:0];
+ 		Nanod.atl2Dbl:			dblMux = Atl;
+@@ -1354,8 +1329,8 @@
+ 		endcase
+ 			
+ 		unique case( 1'b1)
+-		Nanod.rxh2dbh:			dbhMux = regs68H[ actualRx];
+-		Nanod.ryh2dbh:			dbhMux = regs68H[ actualRy];
++		Nanod.rxh2dbh:			dbhMux = rxData[31:16];
++		Nanod.ryh2dbh:			dbhMux = ryData[31:16];
+ 		Nanod.au2Db:			dbhMux = auReg[31:16];
+ 		Nanod.ath2Dbh:			dbhMux = Ath;
+ 		Pch2Dbh:				dbhMux = PcH;
+@@ -1363,8 +1338,8 @@
+ 		endcase
+ 
+ 		unique case( 1'b1)
+-		ryl2Abd:				abdMux = regs68L[ actualRy];
+-		rxl2Abd:				abdMux = regs68L[ actualRx];
++		ryl2Abd:				abdMux = ryData[15:0];
++		rxl2Abd:				abdMux = rxData[15:0];
+ 		Nanod.dbin2Abd:			abdMux = dbin;
+ 		Nanod.alu2Abd:			abdMux = aluOut;
+ 		default: begin			abdMux = 'X;	abdIdle = 1'b1;				end
+@@ -1372,8 +1347,8 @@
+ 
+ 		unique case( 1'b1)
+ 		Pcl2Abl:				ablMux = PcL;
+-		rxl2Abl:				ablMux = regs68L[ actualRx];
+-		ryl2Abl:				ablMux = regs68L[ actualRy];
++		rxl2Abl:				ablMux = rxData[15:0];
++		ryl2Abl:				ablMux = ryData[15:0];
+ 		Nanod.ftu2Abl:			ablMux = ftu;
+ 		Nanod.au2Ab:			ablMux = auReg[15:0];
+ 		Nanod.aob2Ab:			ablMux = aob[15:0];
+@@ -1383,8 +1358,8 @@
+ 			
+ 		unique case( 1'b1)		
+ 		Pch2Abh:				abhMux = PcH;
+-		Nanod.rxh2abh:			abhMux = regs68H[ actualRx];
+-		Nanod.ryh2abh:			abhMux = regs68H[ actualRy];
++		Nanod.rxh2abh:			abhMux = rxData[31:16];
++		Nanod.ryh2abh:			abhMux = ryData[31:16];
+ 		Nanod.au2Ab:			abhMux = auReg[31:16];
+ 		Nanod.aob2Ab:			abhMux = aob[31:16];
+ 		Nanod.ath2Abh:			abhMux = Ath;
+@@ -1519,39 +1494,24 @@
+ 	end
+ 	
+ 	
+-	// Main A/D registers
+-	
+-	always_ff @( posedge Clks.clk) begin
+-		if( enT3) begin
+-			if( Nanod.dbl2rxl | Nanod.abl2rxl) begin
+-				if( ~rxIsAreg) begin
+-					if( Nanod.dbl2rxl)			regs68L[ actualRx] <= Dbd;
+-					else if( abdIsByte)			regs68L[ actualRx][7:0] <= Abd[7:0];
+-					else						regs68L[ actualRx] <= Abd;
+-				end
+-				else
+-					regs68L[ actualRx] <= Nanod.dbl2rxl ? Dbl : Abl;
+-			end
+-				
+-			if( Nanod.dbl2ryl | Nanod.abl2ryl) begin
+-				if( ~ryIsAreg) begin
+-					if( Nanod.dbl2ryl)			regs68L[ actualRy] <= Dbd;
+-					else if( abdIsByte)			regs68L[ actualRy][7:0] <= Abd[7:0];
+-					else						regs68L[ actualRy] <= Abd;				
+-				end
+-				else
+-					regs68L[ actualRy] <= Nanod.dbl2ryl ? Dbl : Abl;
+-			end
+-			
+-			// High registers are easier. Both A & D on the same buses, and not byte ops.
+-			if( Nanod.dbh2rxh | Nanod.abh2rxh)
+-				regs68H[ actualRx] <= Nanod.dbh2rxh ? Dbh : Abh;
+-			if( Nanod.dbh2ryh | Nanod.abh2ryh)
+-				regs68H[ actualRy] <= Nanod.dbh2ryh ? Dbh : Abh;
+-				
+-		end	
+-	end
+-		
++    // T4 registers actualRx/Y. The synchronous file reads them on the
++    // next clock, T1 samples the bus muxes and T3 can write both ports.
++    wire xlo = enT3 && (Nanod.dbl2rxl || Nanod.abl2rxl);
++    wire ylo = enT3 && (Nanod.dbl2ryl || Nanod.abl2ryl);
++    wire xhi = enT3 && (Nanod.dbh2rxh || Nanod.abh2rxh);
++    wire yhi = enT3 && (Nanod.dbh2ryh || Nanod.abh2ryh);
++    wire [15:0] xword = rxIsAreg ? (Nanod.dbl2rxl ? Dbl : Abl) : (Nanod.dbl2rxl ? Dbd : Abd);
++    wire [15:0] yword = ryIsAreg ? (Nanod.dbl2ryl ? Dbl : Abl) : (Nanod.dbl2ryl ? Dbd : Abd);
++    md_regfile rf (
++        .clk(Clks.clk),
++        .ax(actualRx), .ay(actualRy),
++        .wx({xhi, xlo && (rxIsAreg || Nanod.dbl2rxl || !abdIsByte), xlo}),
++        .wy({yhi, ylo && (ryIsAreg || Nanod.dbl2ryl || !abdIsByte), ylo}),
++        .dx({Nanod.dbh2rxh ? Dbh : Abh, xword}),
++        .dy({Nanod.dbh2ryh ? Dbh : Abh, yword}),
++        .qx(rxData), .qy(ryData)
++    );
++
+ 	// PC & AT
+ 	reg dbl2Pcl, dbh2Pch, abh2Pch, abl2Pcl;
+ 		

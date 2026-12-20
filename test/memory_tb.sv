@@ -1,0 +1,310 @@
+module memory_tb;
+  reg f = 0, m = 0, reset = 1;
+  // The physical clock ratio sweeps through all 91 relative phases.
+  always #91 f = ~f;
+  always #456 m = ~m;
+  wire ready, run, accept, rv_ready, req, ack, done;
+  reg h = 0, u = 0;
+  always #130 h = ~h;
+  always #163 u = ~u;
+  reg s0_n = 1;
+  wire rst_sdram_n, rst_mclk_n, rst_fclk_n, rst_hclk_n, rst_uclk_n, serv_reset;
+  rst_sync resets (
+      .clk_fclk   (f),
+      .clk_mclk   (m),
+      .clk_hclk   (h),
+      .clk_uclk   (u),
+      .pll_lock   (!reset),
+      .sdram_ready(ready),
+      .rst_sdram_n(rst_sdram_n),
+      .rst_mclk_n (rst_mclk_n),
+      .rst_fclk_n (rst_fclk_n),
+      .rst_hclk_n (rst_hclk_n),
+      .rst_uclk_n (rst_uclk_n)
+  );
+  wire [3:0] clocks = {f, m, h, u};
+  wire [3:0] clients = {rst_fclk_n, rst_mclk_n, rst_hclk_n, rst_uclk_n};
+  for (genvar n = 0; n < 4; n++) begin : check_release
+    integer edges = 0;
+    always @(posedge clocks[n]) begin
+      if (!ready) edges = 0;
+      else edges = edges + 1;
+      #1;
+      if (clients[n] !== (ready && edges >= 3)) $fatal(1, "bad client reset %0d at edge %0d", n, edges);
+    end
+  end
+  wire [23:0] addr;
+  wire [15:0] data, q, dq, rd;
+  wire [1:0] we, ba, dqm;
+  wire [ 3:0] cmd;
+  wire [12:0] a;
+  reg loading = 0, valid = 0, abort_load = 0, rv_valid = 0;
+  reg  [ 7:0] payload = 0;
+  reg  [31:0] wd = 0;
+  reg  [ 3:0] be = 0;
+  reg  [22:0] rv_addr = 'h414;
+  wire [31:0] rv_q;
+  reg         game = 0;
+  reg  [21:0] ga;
+  reg  [15:0] gd;
+  reg  [ 1:0] gw;
+  md_host host (
+      .clk       (m),
+      .reset     (!rst_mclk_n),
+      .s0_n      (s0_n),
+      .serv_reset(serv_reset),
+      .loading   (loading),
+      .abort_load(abort_load),
+      .valid     (valid),
+      .byte_in   (payload),
+      .accept    (accept),
+      .run       (run),
+      .rv_valid  (rv_valid),
+      .rv_addr   (rv_addr),
+      .rv_data   (wd),
+      .rv_we     (be),
+      .rv_ready  (rv_ready),
+      .rv_q      (rv_q),
+      .req       (req),
+      .addr      (addr),
+      .data      (data),
+      .we        (we),
+      .ack       (ack),
+      .q         (q)
+  );
+  md_sdram #(
+      .POWERUP(20)
+  ) ctrl (
+      .clk      (f),
+      .reset    (!rst_sdram_n),
+      .ready    (ready),
+      .req      (game),
+      .addr     (ga),
+      .wdata    (gd),
+      .we       (gw),
+      .done     (done),
+      .rdata    (rd),
+      .host_req (req),
+      .host_addr(addr),
+      .host_data(data),
+      .host_we  (we),
+      .host_ack (ack),
+      .host_q   (q),
+      .dq       (dq),
+      .a        (a),
+      .ba       (ba),
+      .dqm      (dqm),
+      .cs_n     (cmd[3]),
+      .ras_n    (cmd[2]),
+      .cas_n    (cmd[1]),
+      .we_n     (cmd[0])
+  );
+  sdram_model model (
+      .clk(f),
+      .cmd(cmd),
+      .a  (a),
+      .ba (ba),
+      .dqm(dqm),
+      .dq (dq)
+  );
+  // Verify setup intervals independently of slot scheduling and refresh.
+  reg req_prev = 0, ack_prev = 0;
+  integer req_age = 0, ack_age = 0;
+  reg [41:0] issued;
+  always @(posedge f) begin
+    req_prev <= req;
+    if (req_prev != req) begin
+      issued  <= {addr, data, we};
+      req_age <= 1;
+      // Check physical addresses before the small SDRAM model truncates
+      // row bits. Bank 2 starts at word zero in the upper SERV window.
+      if (host.state != host.CART) begin
+        if (loading && rv_addr >= 23'h400000) begin
+          if (addr[23:1] !== {3'b100, rv_addr[21:2]}) $fatal(1, "wrong WRAM address %h", addr);
+        end else if (addr[23:1] !== {2'b01, rv_addr[22:2]}) $fatal(1, "wrong SERV address %h", addr);
+      end
+    end else if (req != ack) begin
+      if (issued !== {addr, data, we}) $fatal(1, "request payload changed before acknowledgement");
+      req_age <= req_age + 1;
+    end
+    if (ctrl.phase == 4 && ctrl.sync_req[1] != ack) begin
+      if (req_age < 2 || req_prev != req || req == ack) $fatal(1, "early or duplicate host request");
+    end
+  end
+  reg was_running = 0;
+  always @(posedge m) begin
+    if (serv_reset && (was_running || run)) $fatal(1, "SERV cleared settings before console stop");
+    was_running <= run;
+    ack_prev    <= ack;
+    if (ack_prev != ack) ack_age <= 1;
+    else if (host.state != 0 && ack == req) ack_age <= ack_age + 1;
+    if (host.state != 0 && host.ack_sync[1] == req) begin
+      if (ack_age < 2 || ack_prev != ack || ack != req) $fatal(1, "early or stale response");
+    end
+  end
+  task automatic send(input [7:0] v);
+    @(negedge m);
+    payload = v;
+    valid   = 1;
+    do @(posedge m); while (!accept);
+  endtask
+  task automatic rv(input [3:0] mask, input [31:0] value);
+    @(negedge m);
+    be       = mask;
+    wd       = value;
+    rv_valid = 1;
+    wait (rv_ready);
+    @(negedge m);
+    rv_valid = 0;
+    @(negedge m);
+  endtask
+  task automatic access (input [21:0] ad, input [1:0] mask, input [15:0] value);
+    @(negedge f);
+    game = 1;
+    ga   = ad;
+    gd   = value;
+    gw   = mask;
+    wait (done);
+    if (!mask && rd !== value) $fatal(1, "read %h expected %h got %h", ad, value, rd);
+    @(negedge f);
+    game = 0;
+    @(negedge f);
+  endtask
+  initial begin
+    repeat (20) @(negedge f);
+    reset = 0;
+    for (integer n = 1; n <= 3; n++) begin
+      @(negedge f);
+      if (rst_sdram_n !== (n == 3) || clients !== 0 || !serv_reset) $fatal(1, "bad PLL release");
+    end
+    wait (ready);
+    wait (!serv_reset);
+    if (clients !== 4'hf) $fatal(1, "client still in reset");
+    $display("PLL, SDRAM and four independent client reset releases passed");
+    // Outside loading, the upper window still belongs to SERV.
+    rv_addr = 'h400000;
+    rv(15, 32'h11223344);
+    @(negedge m);
+    loading = 1;
+    send(8'haa);
+    send(8'hbb);
+    @(negedge m);
+    valid      = 0;
+    loading    = 0;
+    abort_load = 1;
+    repeat (15) @(negedge m);
+    if (run) $fatal(1, "aborted load started");
+    abort_load = 0;
+    loading    = 1;
+    rv_addr    = 'h400000;
+    rv(15, 32'habcdef01);
+    rv(8, 32'h55000000);
+    rv(0, 0);
+    if (rv_q !== 32'h55cdef01) $fatal(1, "WRAM byte masks");
+    rv_addr = 'h40fffc;
+    rv(15, 32'h87654321);
+    rv_addr = 'h3ffffc;
+    rv(15, 32'hdeadc0de);
+    send(8'h12);
+    send(8'h34);
+    send(8'h56);
+    send(8'h78);
+    @(negedge m);
+    valid   = 0;
+    loading = 0;
+    if (run) $fatal(1, "released before final write");
+    wait (run);
+    rv_addr = 'h400000;
+    rv(0, 0);
+    if (rv_q !== 32'h11223344) $fatal(1, "SERV data changed by WRAM writes");
+    access ('h200000, 0, 'hef01);
+    access ('h200001, 0, 'h55cd);
+    access ('h207ffe, 0, 'h4321);
+    access ('h207fff, 0, 'h8765);
+    $display("SERV bit 22 selects WRAM only during loading, first and last words passed");
+    fork
+      repeat (50) begin
+        rv_addr = $urandom_range(8191) * 4;
+        rv(15, 32'h12345678);
+        rv(8, 32'haabbccdd);
+        rv(1, 32'haabbccdd);
+        rv(0, 0);
+        if (rv_q !== 32'haa3456dd) $fatal(1, "SERV read %h", rv_q);
+      end
+      repeat (80) begin
+        access (0, 0, 16'h1234);
+        access (1, 0, 16'h5678);
+        access ('h200801, 3, 16'hfeed);
+        access ('h200801, 1, 16'h12ac);
+        access ('h200801, 0, 16'hfeac);
+      end
+    join
+    // A VDP access arriving after the early reservation must still get
+    // the next game slot. Refresh has another ten slots of headroom.
+    do @(negedge f); while (cmd !== 4'b0001);
+    repeat (722) @(negedge f);
+    if (!ctrl.refresh_pending || ctrl.phase != 3) $fatal(1, "missing early refresh reservation");
+    // Keep game slots full with back-to-back identical reads, including
+    // the tick immediately after done, until the forced refresh.
+    game = 1;
+    ga   = 0;
+    gw   = 0;
+    repeat (6) @(negedge f);
+    if (cmd !== 4'b0011) $fatal(1, "early refresh delayed a pending read");
+    repeat (79) begin
+      @(negedge f);
+      if (cmd === 4'b0001) $fatal(1, "premature refresh under load");
+      if (done && rd !== 16'h1234) $fatal(1, "read under load");
+    end
+    @(negedge f);
+    if (cmd !== 4'b0001) $fatal(1, "missed forced refresh");
+    wait (done);
+    @(negedge f);
+    game = 0;
+    access (0, 0, 16'h1234);
+    // Arrange for the final toggle to be high. Resetting the request to
+    // zero at S0 would launch a spurious write into the live controller.
+    rv_addr = 'h414;
+    if (!req) rv(3, 0);
+    fork
+      rv(15, 32'h1234abcd);
+      begin
+        wait (!req);
+        @(negedge m);
+        s0_n = 0;
+        @(negedge m);
+        s0_n = 1;
+        wait (serv_reset);
+        if (!req || !ack || run || host.state != host.IDLE) $fatal(1, "S0 interrupted a transfer");
+      end
+    join
+    wait (!serv_reset);
+    @(negedge m);
+    s0_n = 0;
+    wait (serv_reset);
+    repeat (2000) begin
+      @(negedge f);
+      if (!ready || !rst_sdram_n || clients !== 4'hf || !req || !ack || !serv_reset || cmd == 3)
+        $fatal(1, "S0 disrupted SDRAM or created a request");
+    end
+    s0_n = 1;
+    wait (!serv_reset);
+    rv(0, 0);
+    if (rv_q !== 32'h1234abcd) $fatal(1, "bad data after S0");
+    access (0, 0, 16'h1234);
+    $display("S0 during word write, continuous refresh and post-restart readback passed");
+    // A real clock fault reaches clients only via the controller's ready.
+    reset = 1;
+    #1;
+    if (rst_sdram_n || !ready || clients !== 4'hf) $fatal(1, "PLL directly reset a client");
+    @(negedge f);
+    if (ready || clients !== 0) $fatal(1, "missing reset after loss of ready");
+    $display("SDRAM, loader and SERV passed");
+    $finish;
+  end
+  initial begin
+    repeat (50000) @(posedge f);
+    $fatal(1, "timeout");
+  end
+endmodule
+// @formatter: verible
