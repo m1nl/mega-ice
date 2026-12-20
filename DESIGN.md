@@ -22,7 +22,7 @@ this limit (`FIRMWARE_SIZE=262144`).
 
 The Mega Drive loader accepts raw `.bin`, `.md` and `.gen` files
 case-insensitively. The size must be even and between 2 bytes and
-4 MiB. It pads a final half-word with FF bytes. Use big-endian images
+8 MiB. It pads a final half-word with FF bytes. Use big-endian images
 starting at file offset zero. Copier headers, interleaved SMD and Master
 System games are unsupported.
 
@@ -44,7 +44,7 @@ the running console use different banks. Z80 RAM still initializes to zero.
 SERV writes the control register at `0x40000030` on its external bus.
 Value 1 starts a load and 2 aborts it. A 32-bit store with bits 1:0
 clear commits the cartridge during loading. Bit 2 selects port-zero-only
-FM status refresh. Bits 13:8 hold the six-bit cartridge page mask.
+FM status refresh. Bits 14:8 hold the seven-bit cartridge page mask.
 The host waits for the final SDRAM write before releasing the core.
 A failed transfer keeps the console in reset.
 
@@ -52,8 +52,15 @@ The loader rounds the ROM size up to a power of two with a 64 KiB minimum.
 It sends the number of 64 KiB pages minus one as the mask. Cartridge reads
 by the 68000 and VDP DMA apply the mask to byte address bits A21–A16.
 For example, a 512 KiB ROM repeats eight times across the 4 MiB window.
-The lower 16 address bits, loader writes and work RAM addresses are
-unchanged. As with [MiSTer's mask](https://github.com/MiSTer-devel/MegaDrive_MiSTer/blob/c6efd166c6fb960d82eafba8de8451b73ecaab40/rtl/cartridge.sv#L135),
+For images larger than 4 MiB, mask bit 6 enables SSF2 bank switching.
+The first 512 KiB stays fixed. The remaining seven slots initially map
+banks 1 through 7. A low-byte write with /TIME asserted selects a bank
+using data bits 3:0. The slot comes from address bits A3–A1, matching
+[MiSTer](https://github.com/MiSTer-devel/MegaDrive_MiSTer/blob/c6efd166c6fb960d82eafba8de8451b73ecaab40/rtl/cartridge.sv#L285-L312).
+For example, writing 8 to `$A130FD` and 9 to `$A130FF` maps the fifth
+MiB at `$300000–$3FFFFF` for both 68000 reads and VDP DMA.
+
+As with [MiSTer's mask](https://github.com/MiSTer-devel/MegaDrive_MiSTer/blob/c6efd166c6fb960d82eafba8de8451b73ecaab40/rtl/cartridge.sv#L135),
 bytes between the file end and the rounded boundary are undefined apart
 from the final half-word padding. A 3 MiB file has a 4 MiB window.
 
@@ -128,7 +135,7 @@ stay silent across subsequent game loads.
 
 | SDRAM bank | Client | Contents |
 | --- | --- | --- |
-| 0 | loader while reset, console while running | Up to 4 MiB of big-endian cartridge words |
+| 0 | loader while reset, console while running | Up to 8 MiB of big-endian cartridge words |
 | 1 | flash loader and SERV | 8 MiB little-endian address space, lower 4 MiB during cartridge loading |
 | 2 | SERV during loading, console while running | 64 KiB 68000 work RAM |
 | 3 | unused | Available for expansion |
@@ -234,6 +241,13 @@ last request in parallel. The cartridge select chooses the launch decision
 and the address to store. This keeps the select out of the comparison
 without delaying DTACK or changing how repeated VDP DMA reads are handled.
 
+The SSF2 mapper translates the registered logical slot `req_addr[20:18]`
+to a four-bit bank number before SDRAM ACT. The address comparison and
+request registers still use the logical address. WRAM uses slot zero
+and a separate SDRAM bank select. Check the single-cycle paths from
+`req_addr` and the seven page registers to SDRAM address bits A9–A12
+after routing.
+
 SERV and the flash loader use `mclk`. The bridge allows one outstanding
 16-bit transfer. The host toggles its request and the controller toggles
 its acknowledgement on completion. Both controls pass through two
@@ -253,7 +267,7 @@ registers update together on commit while the console is in reset.
 Starting or aborting a load preserves the previous settings. The host
 raises `run` on a later SERV edge. Two `fclk` synchronizer stages and
 131,071 startup ticks precede console execution. The LPF and SDC false
-paths from these seven configuration bits rely on the settings remaining
+paths from these eight configuration bits rely on the settings remaining
 constant throughout execution. Cartridge address and data paths still
 have their normal timing requirements.
 
@@ -287,9 +301,9 @@ Individual Make targets can be run separately.
 | `vram-ebr` | Same VRAM checks with Diamond's ECP5 primitive models |
 | `vram-modes` | Live H32/H40 switches, row copy timing and data on both VRAM ports |
 | `fm` | Compares 125,000 clocks of original and optimized FM traces and tests all four ports in both status modes |
-| `chip` | VDP dividers, reset, CPU enables, 68000 reads and writes, 1,024-word ROM and work RAM DMA, all seven mirror sizes, Z80 handoff and execution |
+| `chip` | VDP dividers, reset, CPU enables, 68000 reads and writes, 1,024-word ROM and work RAM DMA, all seven mirror sizes, SSF2 banked fetch and DMA, Z80 handoff and execution |
 | `dma` | Optional sweep of both DMA sources, H32 and H40, and all eight SDRAM phase offsets. Checks the FIFO and final VRAM contents |
-| `rom-dma` | Optional local ROM run with VDP DMA checks at the FIFO. Supply a raw, even-length image up to 4 MiB |
+| `rom-dma` | Optional local ROM run with VDP DMA checks at the FIFO. Supply a raw, even-length image up to 8 MiB |
 | `video` | Every pixel in both 960×720 modes, sidebars, menu coordinates, repeating stereo DAC slots and HDMI packet recovery at 256 possible restart positions |
 | `loader` | Extensions, progress, all six FM IDs, ROM mask boundaries, sector and chunk boundaries, size limits, tail padding, short reads and errors |
 | `boot` | S0 during the first SPI flash write, firmware through SPI flash pins, byte-for-byte SDRAM verification, SERV core ID read and first SD clock |

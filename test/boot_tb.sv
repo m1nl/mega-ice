@@ -27,7 +27,7 @@ module boot_tb;
   wire [ 3:0] cmd;
   wire [12:0] a;
   wire loading, valid, abort_load, fm_port0, rv_valid;
-  wire [ 5:0] rom_mask;
+  wire [ 6:0] rom_mask;
   wire [ 7:0] payload;
   wire [22:0] rv_addr;
   wire [31:0] wd, rv_q;
@@ -110,7 +110,7 @@ module boot_tb;
       .reset    (!rst_sdram_n),
       .ready    (ready),
       .req      (1'b0),
-      .addr     (22'd0),
+      .addr     (23'd0),
       .wdata    (16'd0),
       .we       (2'd0),
       .host_req (req),
@@ -149,7 +149,7 @@ module boot_tb;
   localparam integer WRAM_WORDS = 32768;
   integer       wram_writes = 0;
   time          clear_start;
-  reg     [6:0] last_config = 0;
+  reg     [7:0] last_config = 0;
   reg           was_loading = 0;
   always @(posedge m) begin
     if (ready) begin
@@ -222,7 +222,7 @@ module boot_tb;
         // Simulate RAM left dirty by the preceding game.
         for (i = 0; i <= WRAM_WORDS; i++) model.mem[WRAM_BASE+i] = 16'ha500 + pass;
         wait ((loading && valid) || abort_load || run);
-        if (run || abort_load || {rom_mask, fm_port0} !== (pass == 0 ? 7'h7e : {6'd0, pass == 1}))
+        if (run || abort_load || {rom_mask, fm_port0} !== (pass == 0 ? 8'hfe : {7'd0, pass == 1}))
           $fatal(1, "previous cartridge settings lost on start %0d", pass);
         wait (run || abort_load);
         if (abort_load || host.words !== 770 || rom_mask !== 0 || fm_port0 !== (pass != 1))

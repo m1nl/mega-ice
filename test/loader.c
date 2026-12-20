@@ -79,7 +79,7 @@ static void core_ctrl(uint32_t value) {
         mask |= mask >> 1;
         mask |= mask >> 2;
         mask |= mask >> 4;
-        assert(begin == 1 && (value & ~0x3f04u) == 0 && value >> 8 == mask);
+        assert(begin == 1 && (value & ~0x7f04u) == 0 && value >> 8 == mask);
         mode = (value >> 2) & 1;
         for (unsigned i = 0; i < sizeof md_wram / sizeof *md_wram; ++i)
             assert(md_wram[i] == 0);
@@ -135,20 +135,21 @@ int main(void) {
     test("x.gen", 1026, OK, true, true);
     test("x.bin", 0, OK, false, false);
     test("x.bin", 3, OK, false, false);
-    test("x.bin", 4194306, OK, false, false);
+    test("x.bin", 8388610, OK, false, false);
     test("x.bin", 4, OPEN, false, false);
     test("x.bin", 2, OK, true, true);
     test("x.bin", 510, OK, true, true);
     test("x.bin", 512, OK, true, true);
     test("x.BIN", 1026, OK, true, true);
-    for (unsigned span = 65536; span <= 4194304; span *= 2) {
+    for (unsigned span = 65536; span <= 8388608; span *= 2) {
         test("x.bin", span - 2, OK, true, true);
         test("x.bin", span, OK, true, true);
-        if (span < 4194304) test("x.bin", span + 2, OK, true, true);
+        if (span < 8388608) test("x.bin", span + 2, OK, true, true);
     }
     test("x.bin", 66566, OK, true, true);
     test("x.bin", 1572864, OK, true, true);
     test("x.bin", 3145728, OK, true, true);
+    test("ssf2.md", 5242880, OK, true, true);
     test("x.bin", 131072, SHORT, true, false);
     test("x.bin", 131072, ERROR, true, false);
     test("x.bin", 1026, SHORT, true, false);
@@ -171,5 +172,5 @@ int main(void) {
     product_id = "T-44023X";
     test("x.bin", 512, OK, true, true);
     assert(!mode);
-    puts("BIN/MD/GEN streaming, 64 KiB to 4 MiB ROM masks, progress bar, FM status IDs, WRAM clearing, tail padding and aborts passed");
+    puts("BIN/MD/GEN streaming, 64 KiB to 8 MiB ROM masks, progress bar, FM status IDs, WRAM clearing, tail padding and aborts passed");
 }

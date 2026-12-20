@@ -73,7 +73,7 @@ module top (
   // SERV commits these while the console is in reset and holds them
   // throughout execution. Only run needs synchronization here.
   wire       fm_port0;
-  wire [5:0] rom_mask;
+  wire [6:0] rom_mask;
   always @(posedge fclk)
     if (!rst_fclk_n) run_sync <= 0;
     else run_sync <= {run_sync[0], run};
@@ -214,7 +214,7 @@ module top (
 
   wire host_req, host_ack, req, done;
   wire [23:0] host_addr;
-  wire [21:0] addr;
+  wire [22:0] addr;
   wire [15:0] host_data, host_q, wdata, rdata;
   wire [1:0] host_we, we;
   md_host host (
@@ -279,7 +279,7 @@ module top (
       .joy1    (pad_buttons[11:0]),
       .joy2    (pad_buttons[23:12]),
       .req     (req),
-      .req_addr(addr),
+      .mem_addr(addr),
       .req_data(wdata),
       .req_we  (we),
       .done    (done),

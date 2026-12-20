@@ -25,9 +25,9 @@ The build needs Bash, GNU Make, GNU patch, Python 3.9 or newer and
 Diamond 3.14 with licensed Synplify Pro. Put `diamondc` on PATH. The
 firmware expects a bare-metal RISC-V GCC with RV32I/ILP32 support, C
 headers and libgcc. Set `RISCV=/opt/xpack/bin/riscv-none-elf` to select
-a toolchain. Make searches for xPack 15.2.0-1 under `toolchain/` and
-the sibling SNESTang firmware checkout, then uses `riscv-none-elf` on
-PATH.
+a toolchain. Make searches for xPack 15.2.0-1 in `toolchain/`,
+`firmware/toolchain/` and `../snestang-firmware-picorv32/toolchain/`,
+in that order. It falls back to `riscv-none-elf` on PATH.
 
 MegaIce and SNESTang share one [firmware](firmware) binary. At startup
 the firmware reads the FPGA core ID and selects the matching menu and
@@ -46,9 +46,10 @@ for temporary loading, flash programming, route logs and timing checks.
 ## Playing
 
 Put raw big-endian `.md`, `.bin` or `.gen` files on a FAT-formatted SD
-card. Files must have an even size up to 4 MiB. The loader accepts
-headerless ROM images. Interleaved SMD, SMS, PAL, interlace, 240-line
-mode, cartridge banking and battery-backed saves are unsupported.
+card. Use headerless images of even length up to 8 MiB. Images larger
+than 4 MiB use Super Street Fighter II bank switching. Other mappers,
+interleaved SMD, SMS, PAL, interlace, 240-line mode and battery-backed
+saves are unsupported.
 
 Both controllers support six buttons. The second USB connector
 (`usb_dp[1]`) is player 1 in the menu and game. The first is player 2.

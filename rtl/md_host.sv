@@ -26,7 +26,7 @@ module md_host (
     input  wire [15:0] q
 );
   (* ASYNC_REG="TRUE" *)reg [ 1:0] ack_sync = 0;
-  reg [21:0] words = 0;
+  reg [22:0] words = 0;
   reg half = 0, session = 0, error = 0;
   reg [7:0] first, second;
   localparam [1:0] IDLE = 0, LOW = 1, HIGH = 2, CART = 3;
@@ -37,7 +37,7 @@ module md_host (
   wire [2:0] region = {wram, ~wram, rv_addr[22] && !loading};
   wire       upper_only = |rv_we && !(|rv_we[1:0]);
   wire       both = !(|rv_we) || (|rv_we[3:2]);
-  assign addr = state == CART ? {3'b000, words[20:0]} : {region, rv_addr[21:2], state == HIGH};
+  assign addr = state == CART ? {2'b00, words[21:0]} : {region, rv_addr[21:2], state == HIGH};
   assign data = state == CART ? {first, second} : (state == HIGH ? rv_data[31:16] : rv_data[15:0]);
   assign we   = state == CART ? 2'b11 : (state == HIGH ? rv_we[3:2] : rv_we[1:0]);
   // S0 restarts SERV without disturbing the live SDRAM mailbox. Drain
@@ -86,7 +86,7 @@ module md_host (
         end else if (accept && valid) begin
           half <= ~half;
           if (!half) first <= byte_in;
-          else if (words[21]) error <= 1;
+          else if (words[22]) error <= 1;
           else begin
             second <= byte_in;
             state  <= CART;

@@ -1,7 +1,7 @@
 module chip_tb;
   reg clk = 0, reset = 1;
   wire req, late, done, ready;
-  wire [21:0] addr;
+  wire [22:0] addr;
   wire [15:0] data, result, dq;
   wire [1:0] we, ba, dqm;
   wire [12:0] a;
@@ -12,8 +12,9 @@ module chip_tb;
   string        rom_path;
   reg           external_rom = 0;
   reg           mirror_test = 0;
+  reg           ssf2 = 0;
   integer       pages = 1;
-  wire    [5:0] rom_mask = pages - 1;
+  wire    [6:0] rom_mask = pages - 1;
   integer       run_cycles = 3000000;
   integer       source_base;
   integer blocked = 0, refreshes = 0, request_cycle = 0, max_latency = 0;
@@ -28,7 +29,7 @@ module chip_tb;
       .joy1    (12'd0),
       .joy2    (12'd0),
       .req     (req),
-      .req_addr(addr),
+      .mem_addr(addr),
       .req_data(data),
       .req_we  (we),
       .done    (done),
@@ -40,14 +41,20 @@ module chip_tb;
   integer        released_edges = 0;
   reg            was_held = 0;
   reg     [39:0] held_payload;
+  reg     [22:0] previous_addr;
+  reg            outstanding = 0;
   always @(posedge clk) begin
     if (dut.memory_reset !== (dut.cold || released_edges < 3))
       $fatal(1, "wrong memory reset at edge %0d after chipset release", released_edges);
     if (dut.memory_reset && !dut.board.memory_wait) $fatal(1, "missing wait during memory reset");
-    if (was_held && (req || late || dut.prev || dut.writing || {addr, data, we} !== held_payload))
+    if (was_held && (req || late || dut.prev || dut.writing || {dut.req_addr, data, we} !== held_payload))
       $fatal(1, "console memory state changed while held in reset");
-    was_held     <= dut.memory_reset;
-    held_payload <= {addr, data, we};
+    if (outstanding && !dut.memory_reset && addr !== previous_addr)
+      $fatal(1, "mapped address changed during an SDRAM request");
+    previous_addr <= addr;
+    outstanding   <= req && !done && !dut.memory_reset;
+    was_held      <= dut.memory_reset;
+    held_payload  <= {dut.req_addr, data, we};
     if (dut.cold) released_edges <= 0;
     else if (released_edges < 3) released_edges <= released_edges + 1;
   end
@@ -98,7 +105,7 @@ module chip_tb;
       .we_n     (cmd[0])
   );
   sdram_model #(
-      .ROW_BITS(12)
+      .ROW_BITS(13)
   ) model (
       .clk(clk),
       .cmd(cmd),
@@ -121,12 +128,22 @@ module chip_tb;
   assign fifo[1] = {dut.board.ym.vdp.l98, dut.board.ym.vdp.l99};
   assign fifo[2] = {dut.board.ym.vdp.l100, dut.board.ym.vdp.l101};
   assign fifo[3] = {dut.board.ym.vdp.l102, dut.board.ym.vdp.l103};
-  wire [22:0] source = dut.rom ? dut.ca % (pages * 32768) : {8'h80, dut.wa};
+  // Track mapper writes independently in CPU byte addresses.
+  reg  [ 3:0] banks                     [0:7];
+  wire [23:0] cpu_addr = {dut.ca, 1'b1};
+  always @(posedge clk) begin
+    if (dut.cold) begin
+      for (integer i = 0; i < 8; i++) banks[i] <= i[3:0];
+    end else if (pages > 64 && dut.cart_lwr && cpu_addr >= 'ha130f3 && cpu_addr <= 'ha130ff)
+      banks[cpu_addr[3:1]] <= dut.cart_data_wr[3:0];
+  end
+  wire [23:0] mapped = {2'b0, banks[cpu_addr[21:19]], cpu_addr[18:1]};
+  wire [23:0] source = !dut.rom ? {9'h100, dut.wa} : pages > 64 ? mapped : dut.ca % (pages * 32768);
   reg prev_sample = 0, pending = 0;
   reg  [ 3:0] prev_en = 0;
   wire [ 3:0] closed = prev_en & ~fifo_en;
   reg  [15:0] expected;
-  reg  [22:0] sample_source;
+  reg  [23:0] sample_source;
   integer samples = 0, early_misses = 0, checked = 0, deferred = 0;
   always @(posedge clk) begin
     prev_sample <= sample;
@@ -151,6 +168,8 @@ module chip_tb;
     end
     if (!dut.cold && dut.dma && sample && !prev_sample && (dut.rom || dut.rd)) begin
       if (pending && closed == 0) $fatal(1, "DMA sample without FIFO write at clock %0d", cycles);
+      if (ssf2 && (!dut.rom || dut.ca !== 'h1c0200 + samples || source !== source_base + samples))
+        $fatal(1, "bad SSF2 DMA source %h at word %0d", dut.ca, samples);
       if (mirror_test && (!dut.rom || dut.ca !== 'h1f8200 + samples || source !== source_base + samples))
         $fatal(1, "bad mirrored DMA source %h at word %0d", dut.ca, samples);
       samples <= samples + 1;
@@ -260,7 +279,7 @@ module chip_tb;
       width_changes <= width_changes + 1;
       if (dut.active_v && dut.active_h) visible_changes <= visible_changes + 1;
     end
-    if (done && addr == 'h20200c && we == 3 && data == 'h7123) begin
+    if (done && addr == 'h40200c && we == 3 && data == 'h7123) begin
       if (!z80_passed || late || width_changes != 128) $fatal(1, "VDP width change coverage");
       if (visible_changes < 8) $fatal(1, "too few switches during active display");
       $display("%0d H32/H40 switches passed including %0d during active display", width_changes, visible_changes);
@@ -275,13 +294,13 @@ module chip_tb;
     end
     if (dut.launch) request_cycle <= cycles;
     if (dut.dma && done && cycles - request_cycle > max_latency) max_latency <= cycles - request_cycle;
-    if (!external_rom && done && addr == 'h202009 && we == 3) begin
+    if (!external_rom && done && addr == 'h402009 && we == 3) begin
       if (data !== 16'h1234 || late) $fatal(1, "bad WRAM copy %h", data);
       $display("CPU read/write passed");
       copied <= 1;
     end
-    if (done && we == 3 && addr == 'h20200a) high_word <= data == 16'h1234;
-    if (done && we == 3 && addr == 'h20200b) low_word <= data == 16'haa56;
+    if (done && we == 3 && addr == 'h40200a) high_word <= data == 16'h1234;
+    if (done && we == 3 && addr == 'h40200b) low_word <= data == 16'haa56;
     if (copied && !dut.board.ZBAK) acknowledged <= 1;
     if (dma_complete) begin
       if ($test$plusargs("reload") && !restarted) $fatal(1, "reload was not exercised");
@@ -306,7 +325,7 @@ module chip_tb;
       if (dma_only) $finish;
 `endif
     end
-    if (!external_rom && saw_test_reset && !vdp_reset && done && addr == 'h20200c && we == 3) begin
+    if (!external_rom && saw_test_reset && !vdp_reset && done && addr == 'h40200c && we == 3) begin
       if (!saw_external || switches != 1200 || data !== 'h5aa5) $fatal(1, "reset coverage");
       if (!z80_passed || late) $fatal(1, "incomplete Z80 program or overlapping request");
       $display("External and software VDP resets and post-reset WRAM write passed");
@@ -320,13 +339,24 @@ module chip_tb;
     // of the 4 MiB bus window. Only populate the last physical ROM page.
     integer page_base;
     page_base   = mirror_test ? (pages - 1) * 32768 : 0;
-    source_base = work_ram ? 'h403000 : page_base + 'h200;
+    source_base = work_ram ? 'h803000 : page_base + 'h200;
     pc          = 0;
     emit('h00ff);
     emit('hff00);
     emit(mirror_test ? 'h003f : 0);
     emit('h0100);
     pc = page_base + 'h80;
+    if (ssf2) begin
+      // Fetch code from bank 8 via slot 6, then DMA bank 9 via slot 7.
+      move('h13fc, 1, 'ha130f1);  // Slot zero must stay fixed.
+      move('h13fc, 8, 'ha130fd);
+      move('h13fc, 9, 'ha130ff);
+      emit('h4ef9);
+      emit('h0030);
+      emit('h0100);
+      pc          = 'h200080;
+      source_base = 'h240200;
+    end
     // MOVE.W #$1234,$ff0010 / MOVE.W $ff0010,D0 / MOVE.W D0,$ff0012
     move('h33fc, 'h1234, 'hff0010);
     emit('h3039);
@@ -358,7 +388,7 @@ module chip_tb;
     ctrl_write('h9404);
     ctrl_write('h9500);
     ctrl_write(work_ram ? 'h9690 : (mirror_test ? 'h9682 : 'h9602));
-    ctrl_write(work_ram ? 'h977f : (mirror_test ? 'h971f : 'h9700));
+    ctrl_write(ssf2 ? 'h971c : work_ram ? 'h977f : (mirror_test ? 'h971f : 'h9700));
     ctrl_write('h4000);
     ctrl_write('h0080);
     repeat (16) emit('h4e71);
@@ -419,12 +449,14 @@ module chip_tb;
     mirror_test  = $value$plusargs("pages=%d", pages);
     if (mirror_test && (work_ram || external_rom || pages < 1 || pages > 64 || (pages & (pages - 1)) != 0))
       $fatal(1, "Use a power of two from 1 to 64 pages for synthetic ROM DMA");
+    ssf2 = $test$plusargs("ssf2");
+    if (ssf2) pages = 128;
     if (external_rom) begin
       integer fd, bytes;
       fd = $fopen(rom_path, "rb");
       if (!fd) $fatal(1, "Cannot open %s", rom_path);
-      bytes = $fread(model.mem, fd, 0, 2097152);
-      if (bytes < 8 || bytes[0] || $fgetc(fd) != -1) $fatal(1, "Expected raw even-length ROM up to 4 MiB");
+      bytes = $fread(model.mem, fd, 0, 4194304);
+      if (bytes < 8 || bytes[0] || $fgetc(fd) != -1) $fatal(1, "Expected raw even-length ROM up to 8 MiB");
       while (pages * 65536 < bytes) pages = pages * 2;
       $fclose(fd);
       if (!$value$plusargs("cycles=%d", run_cycles)) run_cycles = 300000000;

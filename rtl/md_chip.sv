@@ -1,14 +1,14 @@
 // ROM and work RAM share the console bus. Requests stay stable through done.
-// req_addr[21] distinguishes work RAM from the 4 MiB cartridge.
+// req_addr[21] selects WRAM. Only the SDRAM address uses the SSF2 bank map.
 module md_chip (
     input  wire        clk,
     input  wire        reset,
     input  wire        fm_port0,
-    input  wire [ 5:0] rom_mask,
+    input  wire [ 6:0] rom_mask,
     input  wire [11:0] joy1,
     input  wire [11:0] joy2,
     output reg         req = 0,
-    output reg  [21:0] req_addr,
+    output wire [22:0] mem_addr,
     output reg  [15:0] req_data,
     output reg  [ 1:0] req_we,
     input  wire        done,
@@ -66,8 +66,10 @@ module md_chip (
   wire        dma_ram = dma && oe && (&ca[22:20]);
   wire        ram = rd || wr || dma_ram;
   wire        access = rom || ram;
+  // Keep the 4 MiB logical window and the original request comparison.
+  reg  [21:0] req_addr;
   // A16..A21 of the byte address select 64 KiB cartridge pages.
-  wire [21:0] rom_addr = {1'b0, ca[20:15] & rom_mask, ca[14:0]};
+  wire [21:0] rom_addr = {1'b0, ca[20:15] & rom_mask[5:0], ca[14:0]};
   wire [21:0] ram_addr = {1'b1, 6'b0, wa};
   reg prev = 0, writing = 0;
   reg  [15:0] returned;
@@ -105,6 +107,22 @@ module md_chip (
       end
     end
   end
+  // Map the registered request before SDRAM ACT. Slot 0 is fixed at
+  // bank 0, so WRAM (slot bits zero) needs no additional bypass mux.
+  wire cart_time, cart_lwr;
+  wire [15:0] cart_data_wr;
+  wire [ 3:0] bank         [0:7];
+  assign bank[0] = 4'd0;
+  for (genvar i = 1; i < 8; i++) begin : ssf2
+    reg [3:0] page;
+    always @(posedge clk) begin
+      if (reset) page <= i;
+      else if (rom_mask[6] && cart_time && cart_lwr && ca[2:0] == i) page <= cart_data_wr[3:0];
+    end
+    assign bank[i] = page;
+  end
+  assign mem_addr = {req_addr[21], bank[req_addr[20:18]], req_addr[17:0]};
+
   wire [15:0] mem_data = done ? rdata : returned;
   wire [6:0] pa, pb, da, db;
   wire [6:0] pad_in[0:1];
@@ -166,6 +184,9 @@ module md_chip (
       .cart_data_en        (rom),
       .cart_address        (ca),
       .cart_cs             (cs),
+      .cart_time           (cart_time),
+      .cart_lwr            (cart_lwr),
+      .cart_data_wr        (cart_data_wr),
       .vdp_dma_oe_early    (oe),
       .vdp_dma             (dma),
       .cart_m3_pause       (1'b0),

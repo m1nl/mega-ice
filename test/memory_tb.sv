@@ -45,7 +45,7 @@ module memory_tb;
   reg  [22:0] rv_addr = 'h414;
   wire [31:0] rv_q;
   reg         game = 0;
-  reg  [21:0] ga;
+  reg  [22:0] ga;
   reg  [15:0] gd;
   reg  [ 1:0] gw;
   md_host host (
@@ -158,7 +158,7 @@ module memory_tb;
     rv_valid = 0;
     @(negedge m);
   endtask
-  task automatic access (input [21:0] ad, input [1:0] mask, input [15:0] value);
+  task automatic access (input [22:0] ad, input [1:0] mask, input [15:0] value);
     @(negedge f);
     game = 1;
     ga   = ad;
@@ -217,10 +217,10 @@ module memory_tb;
     rv_addr = 'h400000;
     rv(0, 0);
     if (rv_q !== 32'h11223344) $fatal(1, "SERV data changed by WRAM writes");
-    access ('h200000, 0, 'hef01);
-    access ('h200001, 0, 'h55cd);
-    access ('h207ffe, 0, 'h4321);
-    access ('h207fff, 0, 'h8765);
+    access ('h400000, 0, 'hef01);
+    access ('h400001, 0, 'h55cd);
+    access ('h407ffe, 0, 'h4321);
+    access ('h407fff, 0, 'h8765);
     $display("SERV bit 22 selects WRAM only during loading, first and last words passed");
     fork
       repeat (50) begin
@@ -234,9 +234,9 @@ module memory_tb;
       repeat (80) begin
         access (0, 0, 16'h1234);
         access (1, 0, 16'h5678);
-        access ('h200801, 3, 16'hfeed);
-        access ('h200801, 1, 16'h12ac);
-        access ('h200801, 0, 16'hfeac);
+        access ('h400801, 3, 16'hfeed);
+        access ('h400801, 1, 16'h12ac);
+        access ('h400801, 0, 16'hfeac);
       end
     join
     // A VDP access arriving after the early reservation must still get

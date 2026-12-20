@@ -39,7 +39,7 @@ module iosys_serv #(
     // ROM loading interface
     output reg abort_load,
     output reg fm_port0,
-    output reg [5:0] rom_mask,
+    output reg [6:0] rom_mask,
     output reg rom_loading,         // 0-to-1 loading starts, 1-to-0 loading is finished
     output [7:0] rom_do,            // first 64 bytes are snes header + 32 bytes after snes header
     output reg rom_do_valid,        // strobe for rom_do
@@ -442,7 +442,7 @@ always @(posedge clk, negedge resetn) begin
         rom_loading <= 1'b0;
         abort_load <= 1'b0;
         fm_port0 <= 1'b0;
-        rom_mask <= 6'b0;
+        rom_mask <= 7'b0;
     end else begin
         if (romload_reg_ctrl_sel && ext_wstrb[0]) begin
             rom_loading <= ext_wdata[0];
@@ -450,7 +450,7 @@ always @(posedge clk, negedge resetn) begin
             // Update only on commit while the console is still in reset.
             if (rom_loading && ext_wstrb[1] && ext_wdata[1:0] == 2'b00) begin
                 fm_port0 <= ext_wdata[2];
-                rom_mask <= ext_wdata[13:8];
+                rom_mask <= ext_wdata[14:8];
             end
         end
     end

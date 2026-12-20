@@ -13,7 +13,7 @@ module md_sdram #(
     input  wire        reset,
     output reg         ready = 0,
     input  wire        req,
-    input  wire [21:0] addr,
+    input  wire [22:0] addr,
     input  wire [15:0] wdata,
     input  wire [ 1:0] we,
     output reg         done,
@@ -60,7 +60,7 @@ module md_sdram #(
   reg  [1:0] mask;
   reg  [8:0] column;
   reg game_busy = 0, host_busy = 0;
-  wire [23:0] game_addr = {addr[21], 1'b0, 1'b0, addr[20:0]};
+  wire [23:0] game_addr = {addr[22], 1'b0, addr[21:0]};
   wire [23:0] selected = phase[2] ? host_addr : game_addr;
   // Sample near the end of the CL2 data window. The forwarded
   // clock goes high on this edge, one SDR clock after DQ launch.

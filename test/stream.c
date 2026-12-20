@@ -67,9 +67,9 @@ int __wrap_sd_readsector_multi(uint32_t lba, uint8_t *out, uint32_t count) {
 }
 
 int __wrap_main(void) {
-    // Prime all six mask bits. With no ROM words, the host stays in reset.
+    // Prime all seven mask bits. With no ROM words, the host stays in reset.
     core_ctrl(1);
-    core_ctrl(0x3f00);
+    core_ctrl(0x7f00);
     strcpy(file_names[0], "TEST.BIN");
     strcpy(file_names[1], "TEST.Md");
     strcpy(file_names[2], "TEST.gen");
