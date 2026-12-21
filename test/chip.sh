@@ -18,7 +18,7 @@ export CCACHE_DIR="$PWD/build/ccache"
 md=Nuked-MD-FPGA
 mkdir -p "$d/impl"
 python3 tools/patch_fx68k.py
-cp fx68k/{microrom,nanorom}.mem "$d/impl/"
+cp fx68k/microrom.mem rtl/nanorom.mem "$d/impl/"
 ghdl synth --std=08 -fsynopsys --out=verilog T80/{T80_Pack,T80_ALU,T80_Reg,T80_MCode,T80,T80pa}.vhd -e T80pa >"$d/t80net.v"
 verilator --binary --timing --no-assert-case -Wno-fatal -Wno-BLKANDNBLK -Wno-WIDTHEXPAND -Wno-WIDTHTRUNC -Wno-PINMISSING -Wno-TIMESCALEMOD \
     --Mdir "$d/sim" -j 6 --top-module chip_tb rtl/fx68k.sv "$d/t80net.v" "$md/md_board.v" fx68k/{fx68kAlu,uaddrPla}.sv \

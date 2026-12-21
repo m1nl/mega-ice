@@ -8,7 +8,6 @@ set_multicycle_path -from [get_cells {chip.board.m68k.excUnit.alu.oper[*]}] -to 
 set_multicycle_path -from [get_cells {chip.board.m68k.Ir[*]}] -to [get_cells {chip.board.m68k.microAddr*}] 3
 set_multicycle_path -from [get_cells {chip.board.m68k.Ir[*]}] -to [get_cells {chip.board.m68k.nanoAddr*}] 3
 # Ird and the microcode addresses update on T1.
-# Diamond maps the upper nanoAddr bits to microToNanoAddr/orgBase*_dreg.
 set_multicycle_path -from [get_cells {chip.board.m68k.Ird[*]}] -to [get_cells {chip.board.m68k.microAddr[*]}] 2
 set_multicycle_path -from [get_cells {chip.board.m68k.Ird[*]}] -to [get_cells {chip.board.m68k.nanoAddr[*]}] 2
 # Ird launches at T1. T2 and T3 precede T4 register selection.

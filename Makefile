@@ -7,13 +7,13 @@ LOCAL_GCC := $(firstword $(wildcard $(XPACK)-gcc firmware/$(XPACK)-gcc ../snesta
 RISCV ?= $(if $(LOCAL_GCC),$(abspath $(LOCAL_GCC:-gcc=)),riscv-none-elf)
 export RISCV
 .DEFAULT_GOAL := help
-.PHONY: help prepare route check-fx68k
+.PHONY: help prepare route check-fx68k check-nanorom
 help:
 	@echo "make firmware | prepare | map | route | bit | report | timing | test | dma | vram-ebr | vram-modes"
 
 .PHONY: test boot stream report timing memory vram vram-ebr vram-modes fm chip dma rom-dma video firmware loader regfile pads map bit
 
-test: check-fx68k stream pads memory vram regfile loader fm chip video
+test: check-nanorom stream pads memory vram regfile loader fm chip video
 
 pads:
 	@mkdir -p build
@@ -53,6 +53,14 @@ rom-dma:
 
 check-fx68k:
 	python3 tools/patch_fx68k.py --check
+
+check-nanorom: check-fx68k
+	@mkdir -p build
+	sed -n '/^module microToNanoAddr(/,/^endmodule/p' fx68k/fx68k.sv | \
+	    sed 's/^module microToNanoAddr(/module originalMicroToNanoAddr(/' > build/nanorom_decoders.sv
+	sed -n '/^module microToNanoAddr(/,/^endmodule/p' rtl/fx68k.sv >> build/nanorom_decoders.sv
+	iverilog -g2012 -s nanorom_tb -o build/nanorom_tb test/nanorom_tb.sv build/nanorom_decoders.sv
+	vvp build/nanorom_tb
 
 firmware:
 	@mkdir -p build/firmware

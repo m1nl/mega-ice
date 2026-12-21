@@ -74,7 +74,7 @@ def project():
 def main():
     IMPL.mkdir(parents=True, exist_ok=True)
     subprocess.run([sys.executable, ROOT / "tools/patch_fx68k.py"], check=True)
-    for path in (ROOT / "fx68k/microrom.mem", ROOT / "fx68k/nanorom.mem",
+    for path in (ROOT / "fx68k/microrom.mem", RTL / "nanorom.mem",
                  USB / "rom/usb_hid_host_rom.mem", RTL / "iosys/font.hex"):
         shutil.copyfile(path, IMPL / path.name)
     subprocess.run([sys.executable, ROOT / "tools/logo_bin_to_hex.py",

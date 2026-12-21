@@ -77,16 +77,19 @@ scan, including while the menu is open.
 | [Nuked-MD-FPGA](Nuked-MD-FPGA) | MegaIce fork of the chipset, including clock enables, bus handshakes, VDP changes and FM memories |
 | [T80](T80), [fx68k](fx68k), [serv](serv) | CPU submodules |
 | [usb_hid_host](usb_hid_host) | USB HID host RTL and ROM |
-| [patches](patches), [tools](tools) | fx68k bus and EBR patches, deterministic regeneration and logo conversion |
+| [patches](patches), [tools](tools) | fx68k bus, EBR and nano-ROM patches, deterministic regeneration and logo conversion |
 | [firmware](firmware) | Shared TangCore firmware submodule with ROM loaders, FatFs and the SD driver |
 | [test](test) | Simulation benches, generated CPU programs, loader and streaming checks |
 
 The board and chip builds regenerate [rtl/fx68k.sv](rtl/fx68k.sv)
-from the pinned submodule with both patches. Edit the patches, run
+from the pinned submodule using [patches](patches). After editing a patch, run
 `python3 tools/patch_fx68k.py` and commit the regenerated file with them.
 `make check-fx68k` verifies the tracked copy without changing it.
-The project compiles the patched CPU once and takes the ALU, address
-decoder and microcode from the submodule.
+The project takes the ALU, instruction PLA and micro-ROM from the submodule.
+The patched nano-ROM address decoder requires the 512-row image in
+[rtl/nanorom.mem](rtl/nanorom.mem). Both board and chip builds copy it.
+Run `make check-nanorom` to compare all 544 defined microaddresses against
+the original decoder and image.
 
 See [VRAM](VRAM.md), [design notes](DESIGN.md) and [source credits](SOURCES.md).
 

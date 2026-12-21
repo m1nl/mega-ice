@@ -10,10 +10,10 @@ OUT = ROOT / "rtl/fx68k.sv"
 
 
 def patched_cpu():
-    # Upstream mixes DOS and Unix line endings. Both patches use LF context.
+    # Upstream mixes DOS and Unix line endings. All patches use LF context.
     source = (ROOT / "fx68k/fx68k.sv").read_text()
     with tempfile.TemporaryDirectory() as work:
-        for name in ("fx68k", "regfile"):
+        for name in ("fx68k", "regfile", "nanorom"):
             path = Path(work) / (name + ".sv")
             path.write_text(source)
             patch = ROOT / "patches" / (path.name + ".patch")
@@ -34,7 +34,7 @@ def main():
         return
     if args.check:
         raise SystemExit("Regenerate rtl/fx68k.sv with python3 tools/patch_fx68k.py")
-    # Publish only after both patches have applied in full.
+    # Publish only after all patches have applied in full.
     with tempfile.NamedTemporaryFile(dir=OUT.parent, delete=False) as f:
         f.write(result)
     temp = Path(f.name)

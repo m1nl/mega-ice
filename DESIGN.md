@@ -185,8 +185,8 @@ the RTL or toolchain.
 
 The two-clock EBR output allowance needs at least three clocks from T4
 to T1. The instruction register and microcode addresses both update on
-T1. Synplify sees `nanoAddr` where Diamond uses `orgBase*_dreg` for the
-upper address bits. The selected T4 register controls feed T2 bus registers
+T1. Both constraint files target `nanoAddr` for the nano-ROM address.
+The selected T4 register controls feed T2 bus registers
 after T1. The ALU operand and CCR paths are T3 to T3. The ALU operation code
 launches at T4 and both flag registers sample at T3. The two 2× paths
 from `nanoLatch` to `pswCcr` and `ccrCore` also cover error clears.
