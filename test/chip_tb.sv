@@ -44,10 +44,10 @@ module chip_tb;
   reg     [22:0] previous_addr;
   reg            outstanding = 0;
   always @(posedge clk) begin
-    if (dut.memory_reset !== (dut.cold || released_edges < 3))
+    if (dut.memory_reset !== (dut.chip_reset || released_edges < 3))
       $fatal(1, "wrong memory reset at edge %0d after chipset release", released_edges);
     if (dut.memory_reset && !dut.board.memory_wait) $fatal(1, "missing wait during memory reset");
-    if (was_held && (req || late || dut.prev || dut.writing || {dut.req_addr, data, we} !== held_payload))
+    if (was_held && (req || late || dut.last_access_valid || dut.prev_write || {dut.req_addr, data, we} !== held_payload))
       $fatal(1, "console memory state changed while held in reset");
     if (outstanding && !dut.memory_reset && addr !== previous_addr)
       $fatal(1, "mapped address changed during an SDRAM request");
@@ -55,23 +55,23 @@ module chip_tb;
     outstanding   <= req && !done && !dut.memory_reset;
     was_held      <= dut.memory_reset;
     held_payload  <= {dut.req_addr, data, we};
-    if (dut.cold) released_edges <= 0;
+    if (dut.chip_reset) released_edges <= 0;
     else if (released_edges < 3) released_edges <= released_edges + 1;
   end
 `ifdef MD_CHECK_VRAM
   row_monitor monitor (
       .clk       (clk),
-      .cold      (dut.cold),
+      .cold      (dut.chip_reset),
       .snapshot  (dut.board.vram1.snapshot),
       .shift     (dut.board.vram1.shift),
-      .commit    (dut.board.vram1.commit),
+      .commit    (dut.board.vram1.write_commit),
       .row       (dut.board.vram1.row),
       .col       (dut.board.vram1.col),
-      .payload   (dut.board.vram1.payload),
+      .payload   (dut.board.vram1.write_data),
       .copy_row  (dut.board.vram1.copy_row),
-      .remain    (dut.board.vram1.remain),
-      .block_no  (dut.board.vram1.block_no),
-      .copy_d2   (dut.board.vram1.copy_d2),
+      .remain    (dut.board.vram1.blocks_remaining),
+      .block_no  (dut.board.vram1.copy_block),
+      .copy_d2   (dut.board.vram1.copy_valid_d2),
       .block_d2  (dut.board.vram1.block_d2),
       .serial_col(dut.board.vram1.serial_col),
       .rd        (dut.board.vram1.RD_o),
@@ -129,16 +129,16 @@ module chip_tb;
   assign fifo[2] = {dut.board.ym.vdp.l100, dut.board.ym.vdp.l101};
   assign fifo[3] = {dut.board.ym.vdp.l102, dut.board.ym.vdp.l103};
   // Track mapper writes independently in CPU byte addresses.
-  reg  [ 3:0] banks                     [0:7];
-  wire [23:0] cpu_addr = {dut.ca, 1'b1};
+  reg  [ 3:0] banks                            [0:7];
+  wire [23:0] cpu_addr = {dut.cart_addr, 1'b1};
   always @(posedge clk) begin
-    if (dut.cold) begin
+    if (dut.chip_reset) begin
       for (integer i = 0; i < 8; i++) banks[i] <= i[3:0];
     end else if (pages > 64 && dut.cart_lwr && cpu_addr >= 'ha130f3 && cpu_addr <= 'ha130ff)
       banks[cpu_addr[3:1]] <= dut.cart_data_wr[3:0];
   end
   wire [23:0] mapped = {2'b0, banks[cpu_addr[21:19]], cpu_addr[18:1]};
-  wire [23:0] source = !dut.rom ? {9'h100, dut.wa} : pages > 64 ? mapped : dut.ca % (pages * 32768);
+  wire [23:0] source = !dut.rom_access ? {9'h100, dut.wram_addr} : pages > 64 ? mapped : dut.cart_addr % (pages * 32768);
   reg prev_sample = 0, pending = 0;
   reg  [ 3:0] prev_en = 0;
   wire [ 3:0] closed = prev_en & ~fifo_en;
@@ -148,7 +148,7 @@ module chip_tb;
   always @(posedge clk) begin
     prev_sample <= sample;
     prev_en     <= fifo_en;
-    if (!dut.cold && dut.dma && ctrl.phase == 0 && req && ctrl.refresh_pending && !ctrl.refresh_now)
+    if (!dut.chip_reset && dut.vdp_dma && ctrl.phase == 0 && req && ctrl.refresh_pending && !ctrl.refresh_now)
       deferred <= deferred + 1;
     if (pending && |closed) begin
       for (integer i = 0; i < 4; i++) begin
@@ -166,12 +166,12 @@ module chip_tb;
       checked <= checked + 1;
       pending <= 0;
     end
-    if (!dut.cold && dut.dma && sample && !prev_sample && (dut.rom || dut.rd)) begin
+    if (!dut.chip_reset && dut.vdp_dma && sample && !prev_sample && (dut.rom_access || dut.wram_read)) begin
       if (pending && closed == 0) $fatal(1, "DMA sample without FIFO write at clock %0d", cycles);
-      if (ssf2 && (!dut.rom || dut.ca !== 'h1c0200 + samples || source !== source_base + samples))
-        $fatal(1, "bad SSF2 DMA source %h at word %0d", dut.ca, samples);
-      if (mirror_test && (!dut.rom || dut.ca !== 'h1f8200 + samples || source !== source_base + samples))
-        $fatal(1, "bad mirrored DMA source %h at word %0d", dut.ca, samples);
+      if (ssf2 && (!dut.rom_access || dut.cart_addr !== 'h1c0200 + samples || source !== source_base + samples))
+        $fatal(1, "bad SSF2 DMA source %h at word %0d", dut.cart_addr, samples);
+      if (mirror_test && (!dut.rom_access || dut.cart_addr !== 'h1f8200 + samples || source !== source_base + samples))
+        $fatal(1, "bad mirrored DMA source %h at word %0d", dut.cart_addr, samples);
       samples <= samples + 1;
       if (dut.board.VD !== model.mem[source]) early_misses <= early_misses + 1;
       expected      <= model.mem[source];
@@ -223,7 +223,7 @@ module chip_tb;
   always @(posedge clk) begin
     predicted_zclk <= dut.board.znext;
     old_mode       <= !external_reset && dut.board.ym.vdp.reg_test1[0];
-    if (!dut.cold && (predicted_zclk !== selected_zclk || dut.board.ZCLK !== selected_zclk))
+    if (!dut.chip_reset && (predicted_zclk !== selected_zclk || dut.board.ZCLK !== selected_zclk))
       $fatal(1, "Z80 clock select at tick %0d, mode %b", cycles, old_mode);
     previous_test_reset <= !external_reset && !dut.board.ym.vdp.w100;
     if (external_reset) saw_external <= 1;
@@ -231,7 +231,7 @@ module chip_tb;
     if (!external_reset && vdp_reset) saw_test_reset <= 1;
   end
   always @(posedge clk) begin
-    if (!dut.cold) begin
+    if (!dut.chip_reset) begin
       if (old_mode != dut.board.ym.vdp.reg_test1[0]) switches <= switches + 1;
       if (dut.board.m68k.enT4) last_t4 <= cycles;
       if (dut.board.m68k.enT1) begin
@@ -253,7 +253,7 @@ module chip_tb;
   end
   reg copied = 0, acknowledged = 0, high_word = 0, low_word = 0;
   reg         z80_passed = 0;
-  wire        dma_complete = !z80_passed && copied && dut.zw && dut.za == 13'h1234 && dut.board.ZBAK;
+  wire        dma_complete = !z80_passed && copied && dut.zram_we && dut.zram_addr == 13'h1234 && dut.board.ZBAK;
   // The 1024-word DMA fills columns 0..7 of every row. Each of the
   // 32 two-bit slices stores its share of one word from each row.
   reg  [31:0] verified = 0;
@@ -288,12 +288,12 @@ module chip_tb;
   end
 `endif
   always @(posedge clk) begin
-    if (dut.dma && ctrl.phase == 0 && ctrl.refresh_now) begin
+    if (dut.vdp_dma && ctrl.phase == 0 && ctrl.refresh_now) begin
       refreshes <= refreshes + 1;
       if (req) blocked <= blocked + 1;
     end
     if (dut.launch) request_cycle <= cycles;
-    if (dut.dma && done && cycles - request_cycle > max_latency) max_latency <= cycles - request_cycle;
+    if (dut.vdp_dma && done && cycles - request_cycle > max_latency) max_latency <= cycles - request_cycle;
     if (!external_rom && done && addr == 'h402009 && we == 3) begin
       if (data !== 16'h1234 || late) $fatal(1, "bad WRAM copy %h", data);
       $display("CPU read/write passed");
@@ -318,7 +318,7 @@ module chip_tb;
       if (last_z < 0 || last_t4 < 0 || last_t3 < 0 || last_t1 < 0) $fatal(1, "missing CPU phase");
       $display("CPU phases and partial register update passed");
       if (late) $fatal(1, "overlapping console requests");
-      if (dut.zd !== 8'h5a || !acknowledged) $fatal(1, "Z80 data or bus handoff");
+      if (dut.zram_wdata !== 8'h5a || !acknowledged) $fatal(1, "Z80 data or bus handoff");
       $display("68000 to Z80 bus handoff and Z80 program passed");
       z80_passed <= 1;
 `ifndef MD_CHECK_VRAM
@@ -486,7 +486,7 @@ module chip_tb;
           copied,
           acknowledged,
           dut.board.ZRES,
-          dut.za,
+          dut.zram_addr,
           dut.zram[0],
           dut.zram[1],
           dut.zram[2],

@@ -118,7 +118,7 @@ module memory_tb;
       req_age <= 1;
       // Check physical addresses before the small SDRAM model truncates
       // row bits. Bank 2 starts at word zero in the upper SERV window.
-      if (host.state != host.CART) begin
+      if (host.state != host.CART_WRITE) begin
         if (loading && rv_addr >= 23'h400000) begin
           if (addr[23:1] !== {3'b100, rv_addr[21:2]}) $fatal(1, "wrong WRAM address %h", addr);
         end else if (addr[23:1] !== {2'b01, rv_addr[22:2]}) $fatal(1, "wrong SERV address %h", addr);

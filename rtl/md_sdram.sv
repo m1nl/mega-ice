@@ -49,7 +49,7 @@ module md_sdram #(
   // Give each bidirectional pad its own registered output enable.
   // A single fabric driver has a half-cycle to reach all 16 pads.
   reg [15:0] high_z = '1  /* synthesis syn_preserve=1 syn_useioff=1 */;
-  reg [15:0] data;
+  reg [15:0] data;  // Keep this name. With dq_out, MAP chose IN on all 16 pads on both IcePi boards.
   for (genvar bitno = 0; bitno < 16; bitno = bitno + 1) begin : dq_pads
     assign dq[bitno] = high_z[bitno] ? 1'bz : data[bitno];
   end
@@ -58,7 +58,7 @@ module md_sdram #(
   // Slot arbitration and address mapping
   // ---------------------------------------------------------------------------
   reg [14:0] init_count = 0;
-  reg [ 9:0] age = 0;
+  reg [ 9:0] refresh_age = 0;
   reg [ 2:0] phase = 0;
   // Reserve the host slot two ticks in advance. A VDP read may arrive
   // after this decision, so arbitrate again at the actual game slot.
@@ -68,15 +68,15 @@ module md_sdram #(
   reg        refresh_recovery = 0;
   wire       refresh_now = refresh_pending && (!req || refresh_force);
   (* ASYNC_REG="TRUE" *)reg  [1:0] sync_req = 0;
-  reg  [1:0] mask;
-  reg  [8:0] column;
+  reg  [1:0] write_byte_en;
+  reg  [8:0] latched_column;
   reg game_busy = 0, host_busy = 0;
 
   // Word address [23:22] selects an 8 MiB bank, [21:9] the row and
   // [8:0] the column. Bank 0 holds the cartridge, 1 holds SERV memory,
   // 2 holds WRAM and 3 is unused. The console can select only 0 or 2.
   wire [23:0] game_addr = {addr[22], 1'b0, addr[21:0]};
-  wire [23:0] selected = phase[2] ? host_addr : game_addr;
+  wire [23:0] slot_addr = phase[2] ? host_addr : game_addr;
   // Sample near the end of the CL2 data window. The forwarded
   // clock goes high on this edge, one SDR clock after DQ launch.
   reg  [15:0] dq_in;
@@ -99,7 +99,7 @@ module md_sdram #(
       init_count       <= 0;
       phase            <= 0;
       ready            <= 0;
-      age              <= 0;
+      refresh_age      <= 0;
       refresh_pending  <= 0;
       refresh_force    <= 0;
       refresh_recovery <= 0;
@@ -125,13 +125,13 @@ module md_sdram #(
         default: ;
       endcase
     end else begin
-      phase <= phase + 1'b1;
-      age   <= age + 1'b1;
+      phase       <= phase + 1'b1;
+      refresh_age <= refresh_age + 1'b1;
       // Start looking for an idle game slot ten slots before the forced
       // refresh. Recheck the live request at phase 0 to avoid delaying DMA.
       if (phase == 2) begin
-        refresh_pending <= age >= REFRESH_DUE - 80;
-        refresh_force   <= age >= REFRESH_DUE;
+        refresh_pending <= refresh_age >= REFRESH_DUE - 80;
+        refresh_force   <= refresh_age >= REFRESH_DUE;
       end
       if (phase == 2 && host_busy) begin
         host_q    <= dq_in;
@@ -151,34 +151,34 @@ module md_sdram #(
           refresh_pending  <= 0;
           refresh_recovery <= refresh_now;
           if (refresh_now) begin
-            command <= REF;
-            age     <= 0;
+            command     <= REF;
+            refresh_age <= 0;
           end else if (req) begin
-            game_busy <= 1;
-            command   <= ACT;
-            ba        <= selected[23:22];
-            a         <= selected[21:9];
-            column    <= selected[8:0];
-            mask      <= we;
+            game_busy      <= 1;
+            command        <= ACT;
+            ba             <= slot_addr[23:22];
+            a              <= slot_addr[21:9];
+            latched_column <= slot_addr[8:0];
+            write_byte_en  <= we;
           end
         end
         2, 6:
         if (phase[2] ? host_busy : game_busy) begin
           // A10 requests auto-precharge. Write enables are active high,
           // while DQM masks the lanes that must keep their old contents.
-          a       <= {4'b0010, column};
-          command <= |mask ? WRITE : READ;
-          high_z  <= {16{~|mask}};
-          if (|mask) dqm <= ~mask;
+          a       <= {4'b0010, latched_column};
+          command <= |write_byte_en ? WRITE : READ;
+          high_z  <= {16{~|write_byte_en}};
+          if (|write_byte_en) dqm <= ~write_byte_en;
         end
         4: begin
           if (!refresh_pending && !refresh_recovery && sync_req[1] != host_ack) begin
-            host_busy <= 1;
-            command   <= ACT;
-            ba        <= selected[23:22];
-            a         <= selected[21:9];
-            column    <= selected[8:0];
-            mask      <= host_we;
+            host_busy      <= 1;
+            command        <= ACT;
+            ba             <= slot_addr[23:22];
+            a              <= slot_addr[21:9];
+            latched_column <= slot_addr[8:0];
+            write_byte_en  <= host_we;
           end
         end
         default: ;

@@ -71,5 +71,5 @@ MULTICYCLE FROM CELL "chip/board/z80/u0/Z16_r*" TO CELL "chip/board/z80/u0/*" 3X
 MULTICYCLE FROM CELL "chip/initializing" TO CELL "chip/req" 3X ;
 MULTICYCLE FROM CELL "chip/initializing" TO CELL "chip/req_addr[*]" 3X ;
 MULTICYCLE FROM CELL "chip/initializing" TO CELL "chip/req_we[*]" 3X ;
-MULTICYCLE FROM CELL "chip/initializing" TO CELL "chip/prev" 3X ;
-MULTICYCLE FROM CELL "chip/initializing" TO CELL "chip/writing" 3X ;
+MULTICYCLE FROM CELL "chip/initializing" TO CELL "chip/last_access_valid" 3X ;
+MULTICYCLE FROM CELL "chip/initializing" TO CELL "chip/prev_write" 3X ;

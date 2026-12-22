@@ -24,26 +24,26 @@ module vram (
   // ---------------------------------------------------------------------------
   // OE low on the falling RAS edge selects a row transfer. The rising
   // OE edge starts the snapshot at the column latched by CAS.
-  reg ras_q = 1, cas_q = 0, oe_q = 1, sc_q = 0, dt = 0;
+  reg ras_q = 1, cas_q = 0, oe_q = 1, sc_q = 0, row_transfer = 0;
   reg [7:0] row, col, serial_col;
   wire        cas_active = !RAS && !CAS;
   wire        open_col = cas_active && !cas_q;
-  wire        snapshot = dt && !oe_q && OE;
+  wire        snapshot = row_transfer && !oe_q && OE;
   wire        shift = SC && !sc_q;
   wire [12:0] addr = {row, open_col ? AD[7:3] : col[7:3]};
-  reg  [ 7:0] payload;
-  reg  [ 2:0] bank;
-  reg         commit = 0;
+  reg  [ 7:0] write_data;
+  reg  [ 2:0] read_byte_lane;
+  reg         write_commit = 0;
   reg  [ 7:0] copy_row;
-  reg [4:0] block_no, block_d1, block_d2;
-  reg [5:0] remain = 0;
-  reg copy_d1 = 0, copy_d2 = 0;
+  reg [4:0] copy_block, block_d1, block_d2;
+  reg [5:0] blocks_remaining = 0;
+  reg copy_valid_d1 = 0, copy_valid_d2 = 0;
   wire [63:0] random_q, transfer_q;
   wire [15:0] snapshot_q;
-  assign RD_o = random_q[bank*8+:8];
+  assign RD_o = random_q[read_byte_lane*8+:8];
   // Match the random and serial bus drive windows of the original VRAM.
-  reg valid = 0;
-  assign RD_d = !valid;
+  reg random_read_valid = 0;
+  assign RD_d = !random_read_valid;
   assign SD_d = SE;
 
   // ---------------------------------------------------------------------------
@@ -57,10 +57,10 @@ module vram (
     md_vram_ebr part (
         .clk      (MCLK),
         .addr     (addr),
-        .we       (commit && col[2:0] == bitno / 8),
-        .din      (payload[(bitno%8)+:2]),
+        .we       (write_commit && col[2:0] == bitno / 8),
+        .din      (write_data[(bitno%8)+:2]),
         .dout     (random_q[bitno+:2]),
-        .read_addr({copy_row, block_no}),
+        .read_addr({copy_row, copy_block}),
         .read_q   (transfer_q[bitno+:2])
     );
   end
@@ -69,7 +69,7 @@ module vram (
   for (genvar n = 0; n < 2; n++) begin : cache
     md_vram_cache part (
         .clk      (MCLK),
-        .we       (copy_d2),
+        .we       (copy_valid_d2),
         .addr     (block_d2),
         .din      (transfer_q[n*32+:32]),
         .read_addr({serial_col[7:3], serial_col[1:0]}),
@@ -81,25 +81,25 @@ module vram (
     cas_q <= cas_active;
     oe_q  <= OE;
     sc_q  <= SC;
-    if (cas_active && !OE && !dt) valid <= 1;
-    else if (CAS || OE) valid <= 0;
+    if (cas_active && !OE && !row_transfer) random_read_valid <= 1;
+    else if (CAS || OE) random_read_valid <= 0;
     if (ras_q && !RAS) begin
-      row <= AD;
-      dt  <= !OE;
+      row          <= AD;
+      row_transfer <= !OE;
     end
     if (open_col) col <= AD;
-    bank    <= col[2:0];
-    commit  <= cas_active && cas_q && !WE;
-    payload <= RD_i;
+    read_byte_lane <= col[2:0];
+    write_commit   <= cas_active && cas_q && !WE;
+    write_data     <= RD_i;
     if (snapshot) begin
-      serial_col <= col;
-      copy_row   <= row;
-      block_no   <= col[7:3];
-      remain     <= 32;
+      serial_col       <= col;
+      copy_row         <= row;
+      copy_block       <= col[7:3];
+      blocks_remaining <= 32;
     end else begin
-      if (remain != 0) begin
-        remain   <= remain - 1'b1;
-        block_no <= block_no + 1'b1;
+      if (blocks_remaining != 0) begin
+        blocks_remaining <= blocks_remaining - 1'b1;
+        copy_block       <= copy_block + 1'b1;
       end
       if (shift) begin
         serial_col <= serial_col + 1'b1;
@@ -108,10 +108,10 @@ module vram (
     end
     // Match the two-cycle registered EBR read latency. A new snapshot
     // can replace the unread tail while earlier reads finish in order.
-    block_d1 <= block_no;
-    block_d2 <= block_d1;
-    copy_d1  <= remain != 0;
-    copy_d2  <= copy_d1;
+    block_d1      <= copy_block;
+    block_d2      <= block_d1;
+    copy_valid_d1 <= blocks_remaining != 0;
+    copy_valid_d2 <= copy_valid_d1;
   end
 endmodule
 

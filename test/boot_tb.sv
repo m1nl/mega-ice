@@ -225,8 +225,8 @@ module boot_tb;
         if (run || abort_load || {rom_mask, fm_port0} !== (pass == 0 ? 8'hfe : {7'd0, pass == 1}))
           $fatal(1, "previous cartridge settings lost on start %0d", pass);
         wait (run || abort_load);
-        if (abort_load || host.words !== 770 || rom_mask !== 0 || fm_port0 !== (pass != 1))
-          $fatal(1, "bad load %0d, words %0d mask %h FM mode %b", pass, host.words, rom_mask, fm_port0);
+        if (abort_load || host.cart_word_count !== 770 || rom_mask !== 0 || fm_port0 !== (pass != 1))
+          $fatal(1, "bad load %0d, words %0d mask %h FM mode %b", pass, host.cart_word_count, rom_mask, fm_port0);
         if (updates != 3 * (pass + 1)) $fatal(1, "bad progress update count %0d", updates);
         if (wram_writes != WRAM_WORDS * (pass + 1)) $fatal(1, "incomplete WRAM clear");
         for (i = 0; i < WRAM_WORDS; i++)
@@ -247,7 +247,7 @@ module boot_tb;
             $fatal(1, "bad stream word %d", i);
         end
         if (model.mem[768] !== 16'habcd || model.mem[769] !== 16'hffff) $fatal(1, "bad ROM tail");
-        $display("SERV cartridge %0d, words %0d FM mode %b", pass, host.words, fm_port0);
+        $display("SERV cartridge %0d, words %0d FM mode %b", pass, host.cart_word_count, fm_port0);
         if (pass < 2) wait (!run);
       end
       $display("SERV FatFs BIN/MD/GEN reloads, WRAM clearing, OSD progress, ROM mask and FM control passed");

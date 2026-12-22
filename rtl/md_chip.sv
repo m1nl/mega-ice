@@ -42,25 +42,25 @@ module md_chip (
       startup      <= startup + 1'b1;
       initializing <= startup != 17'h1fffe;
     end
-  wire       cold = reset || initializing;
+  wire       chip_reset = reset || initializing;
   // Hold the console request interface for three more fclk edges after
   // initializing falls. Reset assertion and the shift chain stay at 1x.
   reg  [2:0] memory_hold = 3'b111;
   always @(posedge clk)
     if (reset) memory_hold <= 3'b111;
     else memory_hold <= {memory_hold[1:0], initializing};
-  wire        memory_reset = reset || memory_hold[2];
+  wire memory_reset = reset || memory_hold[2];
 
   // Sweep all 8 KiB through the normal write port while the Z80 is held.
-  wire [12:0] za;
-  wire [ 7:0] zd;
-  wire        zw;
-  reg  [ 7:0] zram                                   [0:8191]  /* synthesis syn_ramstyle="block_ram" */;
-  reg  [ 7:0] zq;
-  wire [12:0] zaddr = cold ? startup[12:0] : za;
+  wire [12:0] zram_addr;
+  wire [7:0] zram_wdata;
+  wire zram_we;
+  reg [7:0] zram[0:8191]  /* synthesis syn_ramstyle="block_ram" */;
+  reg [7:0] zram_rdata;
+  wire [12:0] zram_port_addr = chip_reset ? startup[12:0] : zram_addr;
   always @(posedge clk) begin
-    if (cold || zw) zram[zaddr] <= cold ? 8'b0 : zd;
-    zq <= zram[zaddr];
+    if (chip_reset || zram_we) zram[zram_port_addr] <= chip_reset ? 8'b0 : zram_wdata;
+    zram_rdata <= zram[zram_port_addr];
   end
 
   // ---------------------------------------------------------------------------
@@ -68,51 +68,52 @@ module md_chip (
   // ---------------------------------------------------------------------------
   // The cartridge and WRAM buses carry word addresses. Compare logical
   // addresses here so the SSF2 lookup stays off the request launch path.
-  wire [14:0] wa;
-  wire [15:0] wd;
-  wire [ 1:0] be;
-  wire wr, rd, cs, oe, dma;
-  wire [22:0] ca;
-  wire        rom = cs && oe;
+  wire [14:0] wram_addr;
+  wire [15:0] wram_wdata;
+  wire [ 1:0] wram_byte_en;
+  wire wram_write, wram_read;
+  wire cart_cs, dma_oe_early, vdp_dma;
+  wire [22:0] cart_addr;
+  wire        rom_access = cart_cs && dma_oe_early;
   // During DMA the work RAM address is driven before the actual RAS
   // read. Use the same early window as the cartridge. The board still
   // gates the returned word onto VD with the original RAM strobes.
-  wire        dma_ram = dma && oe && (&ca[22:20]);
-  wire        ram = rd || wr || dma_ram;
-  wire        access = rom || ram;
+  wire        dma_wram_read = vdp_dma && dma_oe_early && (&cart_addr[22:20]);
+  wire        wram_access = wram_read || wram_write || dma_wram_read;
+  wire        access = rom_access || wram_access;
   reg  [21:0] req_addr;
   // A16..A21 of the byte address select 64 KiB cartridge pages.
-  wire [21:0] rom_addr = {1'b0, ca[20:15] & rom_mask[5:0], ca[14:0]};
-  wire [21:0] ram_addr = {1'b1, 6'b0, wa};
-  reg prev = 0, writing = 0;
-  reg  [15:0] returned;
+  wire [21:0] rom_addr = {1'b0, cart_addr[20:15] & rom_mask[5:0], cart_addr[14:0]};
+  wire [21:0] wram_req_addr = {1'b1, 6'b0, wram_addr};
+  reg last_access_valid = 0, prev_write = 0;
+  reg  [15:0] last_read_data;
   // Compare both addresses while the VDP decodes CAS. Keep the late ROM
   // select after the comparisons, including when both strobes are active.
-  wire        launch_rom = !prev || rom_addr != req_addr  /* synthesis syn_keep=1 */;
-  wire        launch_ram = !prev || ram_addr != req_addr  /* synthesis syn_keep=1 */;
-  wire        launch = (wr && !writing) || (rom ? launch_rom : (ram && launch_ram));
+  wire        launch_rom = !last_access_valid || rom_addr != req_addr  /* synthesis syn_keep=1 */;
+  wire        launch_ram = !last_access_valid || wram_req_addr != req_addr  /* synthesis syn_keep=1 */;
+  wire        launch = (wram_write && !prev_write) || (rom_access ? launch_rom : (wram_access && launch_ram));
   always @(posedge clk) begin
     if (memory_reset) begin
-      prev    <= 0;
-      writing <= 0;
-      req     <= 0;
-      late    <= 0;
+      last_access_valid <= 0;
+      prev_write        <= 0;
+      req               <= 0;
+      late              <= 0;
     end else begin
       // Leave the payload untouched while reset or a request is pending.
       // Across DMA gaps retain the last address for comparison.
       if (!req || done) begin
-        if (access) req_addr <= rom ? rom_addr : ram_addr;
-        req_data <= wd;
-        req_we   <= wr ? be : 2'b0;
+        if (access) req_addr <= rom_access ? rom_addr : wram_req_addr;
+        req_data <= wram_wdata;
+        req_we   <= wram_write ? wram_byte_en : 2'b0;
       end
       // A stalled VDP DMA repeats the same source address across
       // several short OE pulses. Reuse its word until the address
       // changes. The end of an early OE pulse is not a data deadline.
-      prev    <= access || (dma && prev && !writing);
-      writing <= wr;
+      last_access_valid <= access || (vdp_dma && last_access_valid && !prev_write);
+      prev_write        <= wram_write;
       if (done) begin
-        req      <= 0;
-        returned <= rdata;
+        req            <= 0;
+        last_read_data <= rdata;
       end
       // A completion can coincide with the next launch. In that case the
       // request stays asserted and the controller sees the new payload.
@@ -137,27 +138,27 @@ module md_chip (
     reg [3:0] page;
     always @(posedge clk) begin
       if (reset) page <= i;
-      else if (rom_mask[6] && cart_time && cart_lwr && ca[2:0] == i) page <= cart_data_wr[3:0];
+      else if (rom_mask[6] && cart_time && cart_lwr && cart_addr[2:0] == i) page <= cart_data_wr[3:0];
     end
     assign bank[i] = page;
   end
   assign mem_addr = {req_addr[21], bank[req_addr[20:18]], req_addr[17:0]};
 
   // Forward the new word on the completion edge, then hold it across DMA gaps.
-  wire [15:0] mem_data = done ? rdata : returned;
+  wire [15:0] mem_data = done ? rdata : last_read_data;
 
   // ---------------------------------------------------------------------------
   // Controller ports and chipset wiring
   // ---------------------------------------------------------------------------
-  wire [6:0] pa, pb, da, db;
+  wire [6:0] pad_a_out, pad_b_out, pad_a_dir, pad_b_dir;
   wire [6:0] pad_in[0:1];
   for (genvar p = 0; p < 2; p++) begin : pads
     wire [11:0] keys = p == 0 ? joy1 : joy2;
-    wire [ 6:0] data = p == 0 ? pa : pb;
-    wire [ 6:0] direction = p == 0 ? da : db;
+    wire [ 6:0] data = p == 0 ? pad_a_out : pad_b_out;
+    wire [ 6:0] direction = p == 0 ? pad_a_dir : pad_b_dir;
     pad_io pad (
         .clk        (clk),
-        .reset      (cold),
+        .reset      (chip_reset),
         .MODE       (1'b1),
         .SMS        (1'b0),
         .P_UP       (keys[3]),
@@ -189,31 +190,31 @@ module md_chip (
   end
   md_board board (
       .MCLK2               (clk),
-      .ext_reset           (cold),
+      .ext_reset           (chip_reset),
       .reset_button        (1'b0),
-      .ext_vres            (cold),
-      .ext_zres            (cold),
-      .ram_68k_address     (wa),
-      .ram_68k_byteena     (be),
-      .ram_68k_data        (wd),
-      .ram_68k_wren        (wr),
-      .ram_68k_rden        (rd),
+      .ext_vres            (chip_reset),
+      .ext_zres            (chip_reset),
+      .ram_68k_address     (wram_addr),
+      .ram_68k_byteena     (wram_byte_en),
+      .ram_68k_data        (wram_wdata),
+      .ram_68k_wren        (wram_write),
+      .ram_68k_rden        (wram_read),
       .ram_68k_o           (mem_data),
       .memory_wait         (memory_reset || launch || (req && !done)),
-      .ram_z80_address     (za),
-      .ram_z80_data        (zd),
-      .ram_z80_wren        (zw),
-      .ram_z80_o           (zq),
+      .ram_z80_address     (zram_addr),
+      .ram_z80_data        (zram_wdata),
+      .ram_z80_wren        (zram_we),
+      .ram_z80_o           (zram_rdata),
       .M3                  (1'b1),
       .cart_data           (mem_data),
-      .cart_data_en        (rom),
-      .cart_address        (ca),
-      .cart_cs             (cs),
+      .cart_data_en        (rom_access),
+      .cart_address        (cart_addr),
+      .cart_cs             (cart_cs),
       .cart_time           (cart_time),
       .cart_lwr            (cart_lwr),
       .cart_data_wr        (cart_data_wr),
-      .vdp_dma_oe_early    (oe),
-      .vdp_dma             (dma),
+      .vdp_dma_oe_early    (dma_oe_early),
+      .vdp_dma             (vdp_dma),
       .cart_m3_pause       (1'b0),
       .ext_dtack           (1'b0),
       .pal                 (1'b0),
@@ -221,11 +222,11 @@ module md_chip (
       .tmss_enable         (1'b0),
       .tmss_data           (16'b0),
       .PA_i                (pad_in[0]),
-      .PA_o                (pa),
-      .PA_d                (da),
+      .PA_o                (pad_a_out),
+      .PA_d                (pad_a_dir),
       .PB_i                (pad_in[1]),
-      .PB_o                (pb),
-      .PB_d                (db),
+      .PB_o                (pad_b_out),
+      .PB_d                (pad_b_dir),
       .PC_i                (7'h7f),
       .V_R                 (rgb[23:16]),
       .V_G                 (rgb[15:8]),

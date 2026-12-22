@@ -64,7 +64,7 @@ module top (
       .SCLK(fclk),
       .RST (1'b0)
   );
-  wire ready, run;
+  wire sdram_ready, run;
   wire rst_sdram_n, rst_fclk_n, rst_mclk_n, rst_hclk_n, rst_uclk_n, serv_reset;
   rst_sync resets (
       .clk_fclk   (fclk),
@@ -72,7 +72,7 @@ module top (
       .clk_hclk   (hclk),
       .clk_uclk   (uclk),
       .pll_lock   (lock1 && lock2),
-      .sdram_ready(ready),
+      .sdram_ready(sdram_ready),
       .rst_sdram_n(rst_sdram_n),
       .rst_fclk_n (rst_fclk_n),
       .rst_mclk_n (rst_mclk_n),
@@ -100,10 +100,12 @@ module top (
   reg  [1:0] pad_seen = 0;
   reg  [1:0] led_pwm = 0;
   always @(posedge hclk) if (audio_ce) led_pwm <= led_pwm + 1'b1;
-  assign led = {pad_seen[1], pad_seen[0], running, loading, ready} & {5{led_pwm == 0}};
+  assign led = {pad_seen[1], pad_seen[0], running, loading, sdram_ready} & {5{led_pwm == 0}};
 
-  wire [1:0] oe, dp, dm, gl, gr, gu, gd, ga, gb, gx, gy, gselect, gstart;
-  wire [7:0] extra;
+  wire [1:0] usb_oe, usb_dp_out, usb_dm_out;
+  wire [1:0] game_left, game_right, game_up, game_down;
+  wire [1:0] game_a, game_b, game_x, game_y, game_select, game_start;
+  wire [7:0] game_extra;
   wire [23:0] buttons, md_buttons;
   assign usb_pull_dp = 0;
   assign usb_pull_dn = 0;
@@ -120,24 +122,24 @@ module top (
       .reset         (!rst_uclk_n),
       .usb_dp_i      (usb_dp),
       .usb_dm_i      (usb_dn),
-      .usb_dp_o      (dp),
-      .usb_dm_o      (dm),
-      .usb_oe        (oe),
+      .usb_dp_o      (usb_dp_out),
+      .usb_dm_o      (usb_dm_out),
+      .usb_oe        (usb_oe),
       .port_connected(connected),
       .full_report   (full_report),
       .report_port   (report_port),
       .typ           (report_type),
-      .game_l        (gl),
-      .game_r        (gr),
-      .game_u        (gu),
-      .game_d        (gd),
-      .game_a        (ga),
-      .game_b        (gb),
-      .game_x        (gx),
-      .game_y        (gy),
-      .game_sel      (gselect),
-      .game_sta      (gstart),
-      .game_extra    (extra),
+      .game_l        (game_left),
+      .game_r        (game_right),
+      .game_u        (game_up),
+      .game_d        (game_down),
+      .game_a        (game_a),
+      .game_b        (game_b),
+      .game_x        (game_x),
+      .game_y        (game_y),
+      .game_sel      (game_select),
+      .game_sta      (game_start),
+      .game_extra    (game_extra),
       .rom_b_clk     (1'b0),
       .rom_b_en      (1'b0),
       .rom_b_we      (1'b0),
@@ -145,22 +147,44 @@ module top (
       .rom_b_din     (8'b0)
   );
   for (genvar p = 0; p < 2; p = p + 1) begin : ports
-    assign usb_dp[p] = oe[p] ? dp[p] : 1'bz;
-    assign usb_dn[p] = oe[p] ? dm[p] : 1'bz;
+    assign usb_dp[p] = usb_oe[p] ? usb_dp_out[p] : 1'bz;
+    assign usb_dn[p] = usb_oe[p] ? usb_dm_out[p] : 1'bz;
     // Enumeration alone also succeeds for non-gamepad USB devices.
     always @(posedge uclk)
       if (!rst_uclk_n || !connected[p]) pad_seen[p] <= 0;
       else if (full_report && report_port == p && report_type == 2'b11) pad_seen[p] <= 1;
     // Match SNESTang on IcePi. USB port 1 is player 1 in the menu and game.
-    wire c = |extra[4*p+:2];  // RT (M30 C) or R
-    wire z = |extra[4*p+2+:2];  // LT (M30 Z) or L
+    wire c = |game_extra[4*p+:2];  // RT (M30 C) or R
+    wire z = |game_extra[4*p+2+:2];  // LT (M30 Z) or L
     // SERV order follows the USB host button labels.
     assign buttons[12*(1-p)+:12] = {
-      c, z, gx[p], ga[p], gr[p], gl[p], gd[p], gu[p], gstart[p], gselect[p], gy[p], gb[p]
+      c,
+      z,
+      game_x[p],
+      game_a[p],
+      game_right[p],
+      game_left[p],
+      game_down[p],
+      game_up[p],
+      game_start[p],
+      game_select[p],
+      game_y[p],
+      game_b[p]
     };
     // MiSTer order: Z Y X Mode Start C B A Up Down Left Right.
     assign md_buttons[12*(1-p)+:12] = {
-      z, gy[p], gx[p], gselect[p], gstart[p], c, gb[p], ga[p], gu[p], gd[p], gl[p], gr[p]
+      z,
+      game_y[p],
+      game_x[p],
+      game_select[p],
+      game_start[p],
+      c,
+      game_b[p],
+      game_a[p],
+      game_up[p],
+      game_down[p],
+      game_left[p],
+      game_right[p]
     };
   end
   reg [23:0] menu_meta, menu_buttons, pad_meta, pad_buttons;
@@ -176,8 +200,10 @@ module top (
   // ---------------------------------------------------------------------------
   // SERV firmware, menu and cartridge stream
   // ---------------------------------------------------------------------------
-  wire overlay, flash_clk, abort_load, valid, accept, rv_valid, rv_ready;
-  wire [7:0] osd_x, osd_y, byte_in;
+  wire overlay, flash_clk, abort_load;
+  wire cart_valid, cart_ready;
+  wire rv_valid, rv_ready;
+  wire [7:0] osd_x, osd_y, cart_byte;
   wire [14:0] osd_color;
   wire [22:0] rv_addr;
   wire [31:0] rv_wdata, rv_q;
@@ -201,9 +227,9 @@ module top (
       .abort_load      (abort_load),
       .fm_port0        (fm_port0),
       .rom_mask        (rom_mask),
-      .rom_do          (byte_in),
-      .rom_do_valid    (valid),
-      .rom_do_ready    (accept),
+      .rom_do          (cart_byte),
+      .rom_do_valid    (cart_valid),
+      .rom_do_ready    (cart_ready),
       .rv_valid        (rv_valid),
       .rv_ready        (rv_ready),
       .rv_addr         (rv_addr),
@@ -235,11 +261,12 @@ module top (
   // ---------------------------------------------------------------------------
   // The host exchanges toggles across mclk and fclk. The console runs
   // on fclk and holds its request until the one-cycle completion pulse.
-  wire host_req, host_ack, req, done;
+  wire host_req, host_ack;
+  wire game_req, game_done;
   wire [23:0] host_addr;
-  wire [22:0] addr;
-  wire [15:0] host_data, host_q, wdata, rdata;
-  wire [1:0] host_we, we;
+  wire [22:0] game_addr;
+  wire [15:0] host_data, host_q, game_wdata, game_rdata;
+  wire [1:0] host_we, game_we;
   md_host host (
       .clk       (mclk),
       .reset     (!rst_mclk_n),
@@ -247,9 +274,9 @@ module top (
       .serv_reset(serv_reset),
       .loading   (loading),
       .abort_load(abort_load),
-      .valid     (valid),
-      .accept    (accept),
-      .byte_in   (byte_in),
+      .valid     (cart_valid),
+      .accept    (cart_ready),
+      .byte_in   (cart_byte),
       .run       (run),
       .rv_valid  (rv_valid),
       .rv_addr   (rv_addr),
@@ -267,13 +294,13 @@ module top (
   md_sdram ram (
       .clk      (fclk),
       .reset    (!rst_sdram_n),
-      .ready    (ready),
-      .req      (req),
-      .addr     (addr),
-      .wdata    (wdata),
-      .we       (we),
-      .done     (done),
-      .rdata    (rdata),
+      .ready    (sdram_ready),
+      .req      (game_req),
+      .addr     (game_addr),
+      .wdata    (game_wdata),
+      .we       (game_we),
+      .done     (game_done),
+      .rdata    (game_rdata),
       .host_req (host_req),
       .host_addr(host_addr),
       .host_data(host_data),
@@ -304,12 +331,12 @@ module top (
       .rom_mask(rom_mask),
       .joy1    (pad_buttons[11:0]),
       .joy2    (pad_buttons[23:12]),
-      .req     (req),
-      .mem_addr(addr),
-      .req_data(wdata),
-      .req_we  (we),
-      .done    (done),
-      .rdata   (rdata),
+      .req     (game_req),
+      .mem_addr(game_addr),
+      .req_data(game_wdata),
+      .req_we  (game_we),
+      .done    (game_done),
+      .rdata   (game_rdata),
       .late    (),
       .rgb     (rgb),
       .hsync   (hs),

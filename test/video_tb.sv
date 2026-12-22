@@ -21,12 +21,12 @@ module video_tb;
   reg last_tick = 0;
   always @(negedge clk) begin
     phase = phase == 2015 ? 0 : phase + 1;
-    if (dut.pcm_tick != last_tick) begin
+    if (dut.pcm_toggle != last_tick) begin
       if (scans == 1 && dut.pcm !== 32'h7fff_8000) $fatal(1, "PCM saturation failed: %h", dut.pcm);
       if (scans > 1 && dut.pcm !== Stereo) $fatal(1, "partial FM scan: %h", dut.pcm);
       scans = scans + 1;
     end
-    last_tick = dut.pcm_tick;
+    last_tick = dut.pcm_toggle;
   end
   function automatic [23:0] pattern(input integer x, input integer row, input integer field);
     pattern = {x[4:0], 3'b0, row[4:0], 3'b0, field[4:0], 3'b0};
@@ -56,7 +56,7 @@ module video_tb;
     // The last scaled rows are still being read during source blanking.
     for (y = 0; y < 8; y = y + 1) for (tick = 0; tick < 6840; tick = tick + 1) @(negedge clk);
     if (checked != 2) $fatal(1, "missing video frames");
-    if (scans < 1700 || dut.audio !== Stereo) $fatal(1, "audio channel mismatch");
+    if (scans < 1700 || dut.pcm_hclk !== Stereo) $fatal(1, "audio channel mismatch");
     $display("H32/H40 960x720, menu coordinates and %0d stereo DAC windows passed", scans - 1);
     $finish;
   end
@@ -69,8 +69,8 @@ module video_tb;
       row      = dut.cy * 14 / 45;
       column   = (x - 160) * (field == 1 ? 5 : 4) / 15;
       expected = (x >= 160 && x < 1120) ? pattern(column, row, field) : 0;
-      if (dut.video !== expected)
-        $fatal(1, "frame %0d at %0d,%0d expected %h got %h", frame, x, dut.cy, expected, dut.video);
+      if (dut.hdmi_rgb !== expected)
+        $fatal(1, "frame %0d at %0d,%0d expected %h got %h", frame, x, dut.cy, expected, dut.hdmi_rgb);
       if (dut.cy >= 24 && dut.cy < 696 && x >= 128 && x < 1152)
         if (dut.osd_x != (x - 128) / 4 || dut.osd_y != (dut.cy - 24) / 3) $fatal(1, "menu moved");
       if (dut.cx == 1279 && dut.cy == 719) begin

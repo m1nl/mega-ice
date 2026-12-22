@@ -23,8 +23,8 @@ BLOCK PATH FROM CELL "ram/ready" TO CELL "resets/uclk_sync[*]" ;
 BLOCK PATH FROM CELL "iosys/fm_port0" ;
 BLOCK PATH FROM CELL "iosys/rom_mask[*]" ;
 # The payload is held until acknowledgement. The earliest capture is two
-# receiver periods later (18.62 ns and 93.33 ns). MAP also names the
-# packed port registers ram_aio, ram_baio and ram_dataio.
+# receiver periods later (18.62 ns and 93.33 ns). Match ram* to include
+# packed address, bank and data registers outside the ram/ hierarchy.
 MAXDELAY FROM CELL "iosys/*" TO CELL "ram*" 15.000 NS ;
 MAXDELAY FROM CELL "host/*" TO CELL "ram*" 15.000 NS ;
 MAXDELAY FROM CELL "ram/host_q*" TO CELL "host/rv_q*" 40.000 NS ;
