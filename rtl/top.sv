@@ -36,6 +36,11 @@ module top (
     output wire [ 1:0] O_sdram_dqm,
     inout  wire [15:0] IO_sdram_dq
 );
+  // ---------------------------------------------------------------------------
+  // Board clocks and reset sequencing
+  // ---------------------------------------------------------------------------
+  // PLL1 supplies USB and SERV plus the reference for PLL2. Both PLLs
+  // must lock before SDRAM initialization can release the client resets.
   wire mclk, uclk, fclk, hclk, hclk5, refclk, lock1, lock2;
   ecp5_pll pll1 (
       .clkin  (sys_clk),
@@ -51,6 +56,7 @@ module top (
       .fclk  (fclk),
       .locked(lock2)
   );
+  // The SDRAM samples commands on the falling edge of fclk.
   ODDRX1F ddr (
       .D0  (1'b0),
       .D1  (1'b1),
@@ -83,7 +89,11 @@ module top (
     else run_sync <= {run_sync[0], run};
   wire running = run_sync[1];
   wire loading;
-  // USB port 1 is player 1. Dim all five LEDs to 25% duty cycle.
+
+  // ---------------------------------------------------------------------------
+  // USB gamepads and status LEDs
+  // ---------------------------------------------------------------------------
+  // Dim all five LEDs to 25% duty cycle.
   wire [1:0] connected, report_type;
   wire full_report, report_port;
   wire       audio_ce;
@@ -162,6 +172,10 @@ module top (
     pad_meta    <= md_buttons;
     pad_buttons <= pad_meta;
   end
+
+  // ---------------------------------------------------------------------------
+  // SERV firmware, menu and cartridge stream
+  // ---------------------------------------------------------------------------
   wire overlay, flash_clk, abort_load, valid, accept, rv_valid, rv_ready;
   wire [7:0] osd_x, osd_y, byte_in;
   wire [14:0] osd_color;
@@ -216,6 +230,11 @@ module top (
       .USRMCLKTS(flash_spi_clk_ts)
   )  /* synthesis syn_noprune=1 */;
 
+  // ---------------------------------------------------------------------------
+  // Shared SDRAM
+  // ---------------------------------------------------------------------------
+  // The host exchanges toggles across mclk and fclk. The console runs
+  // on fclk and holds its request until the one-cycle completion pulse.
   wire host_req, host_ack, req, done;
   wire [23:0] host_addr;
   wire [22:0] addr;
@@ -272,6 +291,9 @@ module top (
       .cke      (O_sdram_cke)
   );
 
+  // ---------------------------------------------------------------------------
+  // Mega Drive and video output
+  // ---------------------------------------------------------------------------
   wire [23:0] rgb;
   wire hs, vs, de, h40, pixel;
   wire [15:0] left, right;

@@ -38,6 +38,9 @@ module md_sdram #(
     output wire        we_n,
     output wire        cke
 );
+  // ---------------------------------------------------------------------------
+  // SDRAM commands and bidirectional data pads
+  // ---------------------------------------------------------------------------
   localparam [3:0] NOP=4'b0111, ACT=4'b0011, READ=4'b0101, WRITE=4'b0100,
         PRE=4'b0010, REF=4'b0001, MODE=4'b0000;
   reg [3:0] command = NOP;
@@ -50,6 +53,10 @@ module md_sdram #(
   for (genvar bitno = 0; bitno < 16; bitno = bitno + 1) begin : dq_pads
     assign dq[bitno] = high_z[bitno] ? 1'bz : data[bitno];
   end
+
+  // ---------------------------------------------------------------------------
+  // Slot arbitration and address mapping
+  // ---------------------------------------------------------------------------
   reg [14:0] init_count = 0;
   reg [ 9:0] age = 0;
   reg [ 2:0] phase = 0;
@@ -64,12 +71,20 @@ module md_sdram #(
   reg  [1:0] mask;
   reg  [8:0] column;
   reg game_busy = 0, host_busy = 0;
+
+  // Word address [23:22] selects an 8 MiB bank, [21:9] the row and
+  // [8:0] the column. Bank 0 holds the cartridge, 1 holds SERV memory,
+  // 2 holds WRAM and 3 is unused. The console can select only 0 or 2.
   wire [23:0] game_addr = {addr[22], 1'b0, addr[21:0]};
   wire [23:0] selected = phase[2] ? host_addr : game_addr;
   // Sample near the end of the CL2 data window. The forwarded
   // clock goes high on this edge, one SDR clock after DQ launch.
   reg  [15:0] dq_in;
   always @(negedge clk) dq_in <= dq;
+
+  // ---------------------------------------------------------------------------
+  // Power-up sequence and eight-phase command schedule
+  // ---------------------------------------------------------------------------
   always @(posedge clk) begin
     sync_req <= {sync_req[0], host_req};
     command  <= NOP;
@@ -112,6 +127,8 @@ module md_sdram #(
     end else begin
       phase <= phase + 1'b1;
       age   <= age + 1'b1;
+      // Start looking for an idle game slot ten slots before the forced
+      // refresh. Recheck the live request at phase 0 to avoid delaying DMA.
       if (phase == 2) begin
         refresh_pending <= age >= REFRESH_DUE - 80;
         refresh_force   <= age >= REFRESH_DUE;
@@ -147,6 +164,8 @@ module md_sdram #(
         end
         2, 6:
         if (phase[2] ? host_busy : game_busy) begin
+          // A10 requests auto-precharge. Write enables are active high,
+          // while DQM masks the lanes that must keep their old contents.
           a       <= {4'b0010, column};
           command <= |mask ? WRITE : READ;
           high_z  <= {16{~|mask}};

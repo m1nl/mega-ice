@@ -19,6 +19,11 @@ module vram (
     output reg  [7:0] SD_o,
     output wire       SD_d
 );
+  // ---------------------------------------------------------------------------
+  // VRAM bus strobes
+  // ---------------------------------------------------------------------------
+  // OE low on the falling RAS edge selects a row transfer. The rising
+  // OE edge starts the snapshot at the column latched by CAS.
   reg ras_q = 1, cas_q = 0, oe_q = 1, sc_q = 0, dt = 0;
   reg [7:0] row, col, serial_col;
   wire        cas_active = !RAS && !CAS;
@@ -41,8 +46,12 @@ module vram (
   assign RD_d = !valid;
   assign SD_d = SE;
 
-  // Fetch eight consecutive bytes on the B ports. Start with the block
-  // containing the first byte to shift. The A ports remain random access.
+  // ---------------------------------------------------------------------------
+  // Random port and serial row snapshot
+  // ---------------------------------------------------------------------------
+  // Port A accesses individual bytes. Port B copies a 256-byte row in
+  // 32 eight-byte reads, starting with the first block needed for shifting.
+  // The five-bit block index wraps within the selected row.
   for (genvar partno = 0; partno < 32; partno++) begin : bits
     localparam integer bitno = partno * 2;
     md_vram_ebr part (
@@ -55,6 +64,8 @@ module vram (
         .read_q   (transfer_q[bitno+:2])
     );
   end
+  // Each cache RAM supplies one byte. Column bit 2 selects which RAM
+  // supplies the serial output, so it is omitted from the read address.
   for (genvar n = 0; n < 2; n++) begin : cache
     md_vram_cache part (
         .clk      (MCLK),
@@ -95,6 +106,8 @@ module vram (
         SD_o       <= snapshot_q[serial_col[2]*8+:8];
       end
     end
+    // Match the two-cycle registered EBR read latency. A new snapshot
+    // can replace the unread tail while earlier reads finish in order.
     block_d1 <= block_no;
     block_d2 <= block_d1;
     copy_d1  <= remain != 0;

@@ -2,19 +2,9 @@
 // MegaIce modifications by Mateusz Nalewajski, 2026.
 // Developed with AI assistance from OpenAI Codex.
 
-// IOSys - SERV-based IO subsystem for snestang
-//
-// IOSys provides the following functionality,
-// - Menu system
-// - ROM file loading
-// - Configuration options
-// - (Future) USB controller handling
-// - (Future) Savestate handling
-//
-// This is similar to the IO controller of MIST, or HPS of MiSTer.
-//
-// The softcore runs RV32I at 21.6Mhz and uses SDRAM as main memory. Firmware is
-// loaded from SPI flash on the board. Firmware source is in /snestang/firmware.
+// SERV menu and cartridge loader adapted from SNESTang. On startup the
+// SPI flash loader copies the firmware into SDRAM before releasing SERV.
+// The shared firmware selects the Mega Drive loader using core ID 4.
 //
 // Author: nand2mario, 1/2024
 //         m1nl, 9/2026
@@ -24,10 +14,10 @@
 module iosys_serv #(
     parameter        FREQ = 21_477_000,
     parameter [14:0] COLOR_LOGO = 15'b00000_10101_00000,
-    parameter [15:0] CORE_ID = 1,   // 1: nestang, 2: snestang
+    parameter [15:0] CORE_ID = 1,   // MegaIce sets this to 4 in top.sv
     parameter        UART = 0
 ) (
-    input clk,                      // SNES mclk
+    input clk,                      // SERV clock (mclk)
     input hclk,                     // HDMI clock
     input resetn,
     input wire hresetn,
@@ -44,13 +34,13 @@ module iosys_serv #(
     output reg abort_load,
     output reg fm_port0,
     output reg [6:0] rom_mask,
-    output reg rom_loading,         // 0-to-1 loading starts, 1-to-0 loading is finished
-    output [7:0] rom_do,            // first 64 bytes are snes header + 32 bytes after snes header
-    output reg rom_do_valid,        // strobe for rom_do
-    input  wire rom_do_ready,       // ready for rom_do
+    output reg rom_loading,         // high from start until commit or abort
+    output [7:0] rom_do,            // cartridge byte in file order
+    output reg rom_do_valid,        // hold the byte until the host accepts it
+    input  wire rom_do_ready,       // host can accept a byte
 
-    // 32-bit wide memory interface for risc-v softcore
-    // 0x_xxxx~6x_xxxx is RV RAM, 7x_xxxx is BSRAM
+    // The 32-bit SERV bus addresses 8 MiB. During cartridge loading,
+    // md_host maps the upper 4 MiB to the console WRAM bank.
     output rv_valid,                // 1: active memory access
     input  rv_ready,                // pulse when access is done
     output [22:0] rv_addr,          // 8MB memory space
@@ -316,7 +306,7 @@ assign romload_stream_sel = wb_ext_stb && wb_ext_adr[31];
 assign wb_ext_rdt = ext_rdata;
 assign wb_ext_ack = ext_ready;
 
-// text display @ 0x0200_0000
+// Text display at 0x4000_0000
 textdisp #(.COLOR_LOGO(COLOR_LOGO)) disp (
     .clk(clk), .hclk(hclk), .resetn(hresetn),
     .x(overlay_x), .y(overlay_y), .color(overlay_color),
@@ -343,7 +333,7 @@ always @(posedge clk, negedge resetn) begin
     end
 end
 
-// uart @ 0x0200_0010
+// UART at 0x4000_0010
 generate
     if (UART) begin
         simpleuart simpleuart (
@@ -373,7 +363,7 @@ generate
     end
 endgenerate
 
-// spi sd card @ 0x0200_0020
+// SD card SPI at 0x4000_0020
 assign sd_dat1 = 1;
 assign sd_dat2 = 1;
 assign sd_dat3 = 0;
@@ -388,7 +378,8 @@ simplespimaster simplespi (
     .reg_wait(simplespimaster_reg_wait)
 );
 
-// ROM loading I/O @ 0x02000_0030
+// Cartridge control at 0x4000_0030. The data register at 0x4000_0034
+// and the streaming window at 0x8000_0000 feed the same byte queue.
 wire romload_req = romload_stream_sel || romload_reg_data_sel;
 
 reg  romload_seen;
@@ -398,7 +389,8 @@ reg  [2:0] rom_cnt;
 
 assign rom_do = rom_do_buf[7:0];
 
-// ROM loader data register
+// Acknowledge each bus store once. The lowest enabled byte goes first.
+// rom_cnt counts bytes queued after the byte currently on rom_do.
 always @(posedge clk, negedge resetn) begin
     if (~resetn) begin
         romload_seen <= 1'b0;
@@ -440,7 +432,8 @@ always @(posedge clk, negedge resetn) begin
     end
 end
 
-// ROM loader control register
+// Bit 0 starts loading and bit 1 aborts. Clearing both on a write that
+// includes the second byte commits the FM mode (bit 2) and ROM mask (14:8).
 always @(posedge clk, negedge resetn) begin
     if (~resetn) begin
         rom_loading <= 1'b0;
@@ -460,8 +453,8 @@ always @(posedge clk, negedge resetn) begin
     end
 end
 
-// SPI flash @ 0x02000_0070
-// Load 256KB of ROM from flash address 0x500000 into SDRAM at address 0x0
+// SPI flash at 0x4000_0070. At boot copy 256 KiB from flash offset
+// 0x500000 to SERV address zero.
 spiflash #(.ADDR(24'h500000), .LEN(FIRMWARE_SIZE)) flash (
     .clk(clk), .resetn(resetn),
     .ncs(flash_spi_cs_n), .miso(flash_spi_miso), .mosi(flash_spi_mosi),

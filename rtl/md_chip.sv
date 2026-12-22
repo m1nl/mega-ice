@@ -28,6 +28,9 @@ module md_chip (
     output wire [15:0] audio_l,
     output wire [15:0] audio_r
 );
+  // ---------------------------------------------------------------------------
+  // Chipset reset and Z80 RAM initialization
+  // ---------------------------------------------------------------------------
   reg [16:0] startup = 0;
   // Keep the 17-bit terminal count out of the bus and CPU reset paths.
   reg        initializing = 1;
@@ -47,6 +50,8 @@ module md_chip (
     if (reset) memory_hold <= 3'b111;
     else memory_hold <= {memory_hold[1:0], initializing};
   wire        memory_reset = reset || memory_hold[2];
+
+  // Sweep all 8 KiB through the normal write port while the Z80 is held.
   wire [12:0] za;
   wire [ 7:0] zd;
   wire        zw;
@@ -58,6 +63,11 @@ module md_chip (
     zq <= zram[zaddr];
   end
 
+  // ---------------------------------------------------------------------------
+  // Console bus and VDP DMA
+  // ---------------------------------------------------------------------------
+  // The cartridge and WRAM buses carry word addresses. Compare logical
+  // addresses here so the SSF2 lookup stays off the request launch path.
   wire [14:0] wa;
   wire [15:0] wd;
   wire [ 1:0] be;
@@ -70,7 +80,6 @@ module md_chip (
   wire        dma_ram = dma && oe && (&ca[22:20]);
   wire        ram = rd || wr || dma_ram;
   wire        access = rom || ram;
-  // Keep the 4 MiB logical window and the original request comparison.
   reg  [21:0] req_addr;
   // A16..A21 of the byte address select 64 KiB cartridge pages.
   wire [21:0] rom_addr = {1'b0, ca[20:15] & rom_mask[5:0], ca[14:0]};
@@ -105,14 +114,21 @@ module md_chip (
         req      <= 0;
         returned <= rdata;
       end
+      // A completion can coincide with the next launch. In that case the
+      // request stays asserted and the controller sees the new payload.
       if (launch) begin
         if (req && !done) late <= 1;
         else req <= 1;
       end
     end
   end
-  // Map the registered request before SDRAM ACT. Slot 0 is fixed at
-  // bank 0, so WRAM (slot bits zero) needs no additional bypass mux.
+
+  // ---------------------------------------------------------------------------
+  // SSF2 cartridge address translation
+  // ---------------------------------------------------------------------------
+  // The 4 MiB window has eight 512 KiB slots. Mask bit 6 enables writes
+  // to slots 1..7. Slot 0 stays fixed, so WRAM can use the same lookup
+  // with zero slot bits and its own SDRAM bank select.
   wire cart_time, cart_lwr;
   wire [15:0] cart_data_wr;
   wire [ 3:0] bank         [0:7];
@@ -127,7 +143,12 @@ module md_chip (
   end
   assign mem_addr = {req_addr[21], bank[req_addr[20:18]], req_addr[17:0]};
 
+  // Forward the new word on the completion edge, then hold it across DMA gaps.
   wire [15:0] mem_data = done ? rdata : returned;
+
+  // ---------------------------------------------------------------------------
+  // Controller ports and chipset wiring
+  // ---------------------------------------------------------------------------
   wire [6:0] pa, pb, da, db;
   wire [6:0] pad_in[0:1];
   for (genvar p = 0; p < 2; p++) begin : pads

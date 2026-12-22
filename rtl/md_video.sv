@@ -24,6 +24,9 @@ module md_video (
     output wire [ 2:0] tmds,
     output wire        tmds_clk
 );
+  // ---------------------------------------------------------------------------
+  // VDP line capture
+  // ---------------------------------------------------------------------------
   // 720 output lines take 240 source line periods. The writer starts
   // one row ahead and gains another 16 rows while displaying 224 rows.
   // Use 320-word strides in an 8192-word ring, including in H32 mode.
@@ -44,8 +47,8 @@ module md_video (
       if (y == 28) frame_toggle <= ~frame_toggle;
     end
     if (start_line) begin
-      // Row 28 is the first visible NTSC line. Restart the address
-      // every line so a short or long line cannot shift later rows.
+      // Row 28 is the first visible NTSC line. Prepare its base one line
+      // early. Advance by five 64-word units even for short H32 lines.
       next_row   <= y == 26 ? 0 : next_row + 7'd5;
       write_addr <= {next_row, 6'b0};
       capture    <= y >= 27 && y < 251;
@@ -55,6 +58,11 @@ module md_video (
     end
   end
 
+  // ---------------------------------------------------------------------------
+  // Nearest-neighbor scaling and menu overlay
+  // ---------------------------------------------------------------------------
+  // Hold H32/H40 for the entire output frame. The fractional accumulators
+  // advance the source position on overflow without a divider.
   wire [10:0] cx;
   wire [ 9:0] cy;
   reg  [ 2:0] sync_frame = 0;
@@ -88,7 +96,8 @@ module md_video (
       menu_suby <= menu_suby == 2 ? 0 : menu_suby + 1'b1;
       if (menu_suby == 2) menu_line <= menu_line + 1'b1;
     end
-    // floor(y * 224 / 720), in units of 64 words per row address.
+    // Vertical step 224/720 = 14/45. At 31 or above, adding 14 wraps
+    // the fraction and advances the read base by one 320-word stride.
     if (cy >= 720 || restart || reset) begin
       read_row <= 0;
       suby     <= 0;
@@ -98,7 +107,7 @@ module md_video (
         suby     <= suby - 6'd31;
       end else suby <= suby + 6'd14;
     end
-    // 320/960 = 5/15 and 256/960 = 4/15. Fetch two pixels early
+    // Horizontal step is 5/15 for H40 and 4/15 for H32. Fetch two pixels early
     // for the synchronous EBR read and the registered RGB output.
     if (cx < 158) begin
       read_addr <= {read_row, 6'b0};
@@ -114,6 +123,9 @@ module md_video (
     else video <= game_area ? {sample[14:10], 3'b0, sample[9:5], 3'b0, sample[4:0], 3'b0} : 0;
   end
 
+  // ---------------------------------------------------------------------------
+  // Stereo DAC integration and sample transfer
+  // ---------------------------------------------------------------------------
   // One complete YM3438 scan is 24 slots of 84 clocks. Partial scans
   // modulate the channel weights as the window moves across the DAC.
   // Divide by 1024 for +6 dB over the original /2048. Clamp the
@@ -139,6 +151,9 @@ module md_video (
       acc_r <= acc_r + $signed(right);
     end
   end
+
+  // Each completed scan toggles a flag. The stereo word stays stable
+  // while the flag crosses into hclk. The 48 kHz NCO samples the latest pair.
   reg  [ 2:0] sync_pcm = 0;
   reg  [31:0] audio = 0;
   reg  [23:0] phase = 0;
