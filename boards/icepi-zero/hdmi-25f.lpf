@@ -1,0 +1,33 @@
+# Keep each two-bit pipeline stage with its output pair near the right-edge
+# ODDRX1F. The transfer between these registers has one hclk5 cycle.
+REGION "tmds_blue_out_region" "R40C60D" 4 7 DEVSIZE ;
+UGROUP "tmds_blue_out" BBOX 2 2
+    BLKNAME "video/encoder/serializer/g_ser[0].shift_r[0]"
+    BLKNAME "video/encoder/serializer/g_ser[0].shift_r[1]"
+    BLKNAME "video/encoder/serializer/g_ser[0].out[0]"
+    BLKNAME "video/encoder/serializer/g_ser[0].out[1]" ;
+LOCATE UGROUP "tmds_blue_out" REGION "tmds_blue_out_region" ;
+
+REGION "tmds_green_out_region" "R38C60D" 3 7 DEVSIZE ;
+UGROUP "tmds_green_out" BBOX 2 2
+    BLKNAME "video/encoder/serializer/g_ser[1].shift_r[0]"
+    BLKNAME "video/encoder/serializer/g_ser[1].shift_r[1]"
+    BLKNAME "video/encoder/serializer/g_ser[1].out[0]"
+    BLKNAME "video/encoder/serializer/g_ser[1].out[1]" ;
+LOCATE UGROUP "tmds_green_out" REGION "tmds_green_out_region" ;
+
+REGION "tmds_red_out_region" "R33C60D" 4 7 DEVSIZE ;
+UGROUP "tmds_red_out" BBOX 2 2
+    BLKNAME "video/encoder/serializer/g_ser[2].shift_r[0]"
+    BLKNAME "video/encoder/serializer/g_ser[2].shift_r[1]"
+    BLKNAME "video/encoder/serializer/g_ser[2].out[0]"
+    BLKNAME "video/encoder/serializer/g_ser[2].out[1]" ;
+LOCATE UGROUP "tmds_red_out" REGION "tmds_red_out_region" ;
+
+REGION "tmds_clock_out_region" "R42C60D" 4 7 DEVSIZE ;
+UGROUP "tmds_clock_out" BBOX 2 2
+    BLKNAME "video/encoder/serializer/clk_shift_r[0]"
+    BLKNAME "video/encoder/serializer/clk_shift_r[1]"
+    BLKNAME "video/encoder/serializer/clk_out[0]"
+    BLKNAME "video/encoder/serializer/clk_out[1]" ;
+LOCATE UGROUP "tmds_clock_out" REGION "tmds_clock_out_region" ;

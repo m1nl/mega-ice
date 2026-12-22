@@ -1,5 +1,6 @@
-"""Create the non-XL IcePi Zero Diamond project from the local checkout."""
+"""Create an IcePi Diamond project from the local checkout."""
 
+import argparse
 import os
 from pathlib import Path
 import shutil
@@ -7,17 +8,19 @@ import subprocess
 import sys
 import xml.etree.ElementTree as ET
 
-BOARD = Path(__file__).resolve().parent
-ROOT = BOARD.parents[1]
+LATTICE = Path(__file__).resolve().parent
+ROOT = LATTICE.parents[1]
 RTL = ROOT / "rtl"
 MD = ROOT / "Nuked-MD-FPGA"
 SERV = ROOT / "serv"
 USB = ROOT / "usb_hid_host"
-OUT = ROOT / "build" / ("icepi-zero" + os.environ.get("MD_SUFFIX", ""))
-IMPL = OUT / "impl"
+DEVICES = {
+    "icepi-zero": "LFE5U-25F-6BG256C",
+    "icepi-xl": "LFE5U-45F-6BG256C",
+}
 
 
-def sources():
+def sources(out):
     yield MD / "md_fm_delay.sv"
     yield from sorted(MD.glob("ym3438*.v"))
     yield MD / "ym_lib.v"
@@ -36,7 +39,7 @@ def sources():
         yield RTL / (name + ".sv")
     for name in ("usb_hid_host.sv", "ukp.sv", "hid.sv", "usb_hid_host_rom.v"):
         yield USB / "rtl" / name
-    yield BOARD / "ecp5_pll.v"
+    yield LATTICE / "ecp5_pll.v"
     yield from sorted((RTL / "hdmi").glob("*.sv"))
     for name in ("simpleuart", "simplespimaster", "spiflash", "textdisp",
                  "textdisp_ram", "spi_master", "iosys_serv"):
@@ -44,13 +47,13 @@ def sources():
     yield from sorted((SERV / "rtl").glob("serv_*.v"))
     for name in ("servile", "servile_arbiter", "servile_mux"):
         yield SERV / "servile" / (name + ".v")
-    yield OUT / "md.sdc"
-    yield OUT / "md.lpf"
+    yield out / "md.sdc"
+    yield out / "md.lpf"
 
 
-def project():
+def project(out, device):
     prj = ET.Element("BaliProject", version="3.2", title="md",
-                     device="LFE5U-25F-6BG256C", default_implementation="impl")
+                     device=device, default_implementation="impl")
     ET.SubElement(prj, "Options")
     impl = ET.SubElement(prj, "Implementation", title="impl", dir="impl",
                          description="", synthesis="synplify", default_strategy="Strategy1")
@@ -60,7 +63,7 @@ def project():
         ".lpf": ("Logic Preference", "LPF"),
         ".vhd": ("VHDL", "VHDL"),
     }
-    for path in sources():
+    for path in sources(out):
         if not path.is_file():
             raise SystemExit(f"Missing {path}. Initialize the Git submodules first.")
         kind, short = types.get(path.suffix, ("Verilog", "Verilog"))
@@ -68,24 +71,33 @@ def project():
         ET.SubElement(src, "Options")
     ET.SubElement(prj, "Strategy", name="Strategy1", file="md.sty")
     ET.indent(prj)
-    ET.ElementTree(prj).write(OUT / "md.ldf", encoding="UTF-8", xml_declaration=True)
+    ET.ElementTree(prj).write(out / "md.ldf", encoding="UTF-8", xml_declaration=True)
 
 
 def main():
-    IMPL.mkdir(parents=True, exist_ok=True)
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("board", choices=DEVICES)
+    board = parser.parse_args().board
+    config = ROOT / "boards" / board
+    out = ROOT / "build" / (board + os.environ.get("MD_SUFFIX", ""))
+    impl = out / "impl"
+    impl.mkdir(parents=True, exist_ok=True)
     subprocess.run([sys.executable, ROOT / "tools/patch_fx68k.py"], check=True)
     for path in (ROOT / "fx68k/microrom.mem", RTL / "nanorom.mem",
                  USB / "rom/usb_hid_host_rom.mem", RTL / "iosys/font.hex"):
-        shutil.copyfile(path, IMPL / path.name)
+        shutil.copyfile(path, impl / path.name)
     subprocess.run([sys.executable, ROOT / "tools/logo_bin_to_hex.py",
-                    BOARD / "megaice.txt", IMPL / "megaice.hex"], check=True)
-    shutil.copyfile(BOARD / "md.sty", OUT / "md.sty")
+                    LATTICE / "megaice.txt", impl / "megaice.hex"], check=True)
+    shutil.copyfile(config / "md.sty", out / "md.sty")
     for ext in ("sdc", "lpf"):
         parts = (["pins"] if ext == "lpf" else []) + ["clocks", "cpu", "regfile", "fm"]
-        files = [BOARD / "constraints" / f"{name}.{ext}" for name in parts]
-        (OUT / f"md.{ext}").write_text("".join(path.read_text() for path in files))
-    project()
-    print(OUT / "md.ldf")
+        files = [LATTICE / "constraints" / f"{name}.{ext}" for name in parts]
+        # Diamond accepts one active LPF. Only the 25F has HDMI placement regions.
+        if ext == "lpf" and board == "icepi-zero":
+            files.append(config / "hdmi-25f.lpf")
+        (out / f"md.{ext}").write_text("".join(path.read_text() for path in files))
+    project(out, DEVICES[board])
+    print(out / "md.ldf")
 
 
 if __name__ == "__main__":

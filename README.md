@@ -1,6 +1,6 @@
 # MegaIce
 
-Sega Mega Drive for the **IcePi Zero, non-XL (LFE5U-25F-6BG256C)**.
+Sega Mega Drive for the **IcePi Zero (25F)** and **IcePi Zero XL (45F)**.
 The Nuked VDP and YM3438 run alongside fx68k, T80pa, registered VRAM,
 an SDRAM controller and a SERV menu. HDMI carries stereo audio and a
 960×720 game image centered in a 1280×720 frame.
@@ -18,7 +18,8 @@ pick up the [MegaIce chipset fork](https://github.com/m1nl/Nuked-MD-FPGA).
 ```sh
 git submodule update --init --recursive
 make firmware
-make bit
+make bit                     # IcePi Zero (default)
+make bit BOARD=icepi-xl      # IcePi Zero XL
 ```
 
 The build needs Bash, GNU Make, GNU patch, Python 3.9 or newer and
@@ -37,11 +38,25 @@ reflashing the firmware.
 | Output | Purpose |
 | --- | --- |
 | `build/firmware/firmware.bin` | SERV boot firmware, SPI flash offset `0x500000` |
-| `build/icepi-zero/impl/md_impl.bit` | FPGA bitstream |
-| `build/icepi-zero/md.ldf` | Generated Diamond GUI project |
+| `build/icepi-zero/impl/md_impl.bit` | IcePi Zero, LFE5U-25F-6BG256C |
+| `build/icepi-xl/impl/md_impl.bit` | IcePi Zero XL, LFE5U-45F-6BG256C |
+| `build/<board>/md.ldf` | Generated Diamond GUI project for the selected board |
 
-`make bit` builds without accessing a board. See the [IcePi Zero guide](boards/icepi-zero/README.md)
+`make icepi-zero icepi-xl` builds both bitstreams without accessing hardware.
+See the [IcePi guide](boards/lattice/README.md)
 for temporary loading, flash programming, route logs and timing checks.
+
+## Building both bitstreams for distribution
+
+Run `./build.sh` to build both boards without loading them. After both
+builds succeed, the script puts `megaice-icepi-zero-<version>.bit` and
+`megaice-icepi-xl-<version>.bit` in `dist/`. Build the shared firmware
+separately with `make firmware`.
+
+The default label comes from `git describe --tags --always --dirty`.
+Use `./build.sh --version v1` to choose a label or
+`./build.sh --copy-only --version v1` to package existing bitstreams.
+Copy-only mode cannot verify which revision produced them.
 
 ## Playing
 
@@ -73,7 +88,8 @@ scan, including while the menu is open.
 | Directory | Contents |
 | --- | --- |
 | [rtl](rtl) | `top.sv`, console wrapper, registered VRAM, SDRAM, video, audio, HDMI, gamepads and SERV peripherals |
-| [boards/icepi-zero](boards/icepi-zero) | Non-XL Diamond project generator, strategy, constraints, PLL, logo and build scripts |
+| [boards/lattice](boards/lattice) | Shared Diamond generator, constraints, PLL, logo and build scripts |
+| [boards/icepi-zero](boards/icepi-zero), [boards/icepi-xl](boards/icepi-xl) | Board strategies, build wrappers and 25F-only HDMI placement |
 | [Nuked-MD-FPGA](Nuked-MD-FPGA) | MegaIce fork of the chipset, including clock enables, bus handshakes, VDP changes and FM memories |
 | [T80](T80), [fx68k](fx68k), [serv](serv) | CPU submodules |
 | [usb_hid_host](usb_hid_host) | USB HID host RTL and ROM |
@@ -104,6 +120,8 @@ make -j3 test
 make vram-ebr vram-modes dma
 ```
 
+The standard suite includes `make check-boards`, which generates both
+projects and tests release packaging with a stand-in for Diamond.
 The second command adds the Diamond EBR models, live H32/H40 switches
 and the 32-case DMA phase sweep. Set `ECP5_LIB` if Diamond's ECP5
 simulation library is outside the default installation.

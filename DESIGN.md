@@ -13,7 +13,7 @@ status messages start at column 2, leaving 30 characters per line.
 The FPGA scales the 256×224 display to 1024×672 using 4× horizontal
 and 3× vertical replication. It sets the menu text to cool off-white (`#E0E8F0`) and the cursor and MegaIce logo to
 ice blue (`#58C8F8`). When preparing the board project, `prepare.py` runs
-`tools/logo_bin_to_hex.py` on [megaice.txt](boards/icepi-zero/megaice.txt) to pack
+`tools/logo_bin_to_hex.py` on [megaice.txt](boards/lattice/megaice.txt) to pack
 the 72×14 pixels into 126 bytes of the existing display RAM.
 
 At boot, the FPGA copies 256 KiB from SPI flash offset **0x500000**
@@ -173,7 +173,7 @@ original shift chains with the optimized output cycle by cycle.
 
 ## Timing checks
 
-The [IcePi constraints](boards/icepi-zero/constraints) use separate files.
+Both IcePi targets share the [pin and timing constraints](boards/lattice/constraints).
 The SDC contains RTL names. The LPF contains mapped names. For the
 register file, keep the SDC selector at `rf.words*`. Matching every cell
 under `rf` prevents block RAM inference in this Synplify version.
@@ -206,16 +206,18 @@ T80, check the matched registers in `impl/md_impl_synplify.lpf` and the
 multicycle groups in TRACE. Keep the full-rate NMI detector, incoming
 data, bus wrapper and clock enable generators at single-cycle timing.
 
-The [HDMI placement constraints](boards/icepi-zero/constraints/clocks.lpf)
+The [25F HDMI placement constraints](boards/icepi-zero/hdmi-25f.lpf)
 keep each two-bit `shift_r` stage with its `out` registers in a 2×2 group
 near the right-edge DDR outputs. The forwarded clock has its own group
 for `clk_shift_r` and `clk_out`. All four groups use non-exclusive regions.
+The same package pins map to different I/O sites on the 45F, so the XL
+build leaves placement to Diamond.
 
 The HDMI word-load multicycle applies to transfers from the TMDS
 encoders. Both `shift → shift_r` and `shift_r → out` must meet one
 `hclk5` cycle (2.661 ns), as must the corresponding clock paths.
-After routing, check all four `tmds_*_out` groups in `md_impl.prf`
-and review setup and hold in TRACE.
+After routing, review setup and hold in TRACE. On the 25F, also check
+all four `tmds_*_out` groups in `md_impl.prf`.
 
 The console and SDRAM controller share `fclk`. A console request just before
 phase 0 can be accepted at the next edge. The console can consume the read

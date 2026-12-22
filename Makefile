@@ -1,19 +1,25 @@
 SHELL := /bin/bash
-BOARD := boards/icepi-zero
-PROJECT := build/icepi-zero$(MD_SUFFIX)
+BOARD ?= icepi-zero
+LATTICE := boards/lattice
+PROJECT := build/$(BOARD)$(MD_SUFFIX)
 # Use the known xPack installation if present, or a compiler on PATH.
 XPACK := toolchain/xpack-riscv-none-elf-gcc-15.2.0-1/bin/riscv-none-elf
 LOCAL_GCC := $(firstword $(wildcard $(XPACK)-gcc firmware/$(XPACK)-gcc ../snestang-firmware-picorv32/$(XPACK)-gcc))
 RISCV ?= $(if $(LOCAL_GCC),$(abspath $(LOCAL_GCC:-gcc=)),riscv-none-elf)
 export RISCV
 .DEFAULT_GOAL := help
-.PHONY: help prepare route check-fx68k check-nanorom
+.PHONY: help prepare route check-fx68k check-nanorom check-boards
 help:
 	@echo "make firmware | prepare | map | route | bit | report | timing | test | dma | vram-ebr | vram-modes"
+	@echo "Select BOARD=icepi-zero (25F, default) or BOARD=icepi-xl (45F)."
+	@echo "Build both bitstreams with make icepi-zero icepi-xl"
 
 .PHONY: test boot stream report timing memory vram vram-ebr vram-modes fm chip dma rom-dma video firmware loader regfile pads map bit
 
-test: check-nanorom stream pads memory vram regfile loader fm chip video
+test: check-boards check-nanorom stream pads memory vram regfile loader fm chip video
+
+check-boards: check-fx68k
+	bash test/build_dist.sh
 
 pads:
 	@mkdir -p build
@@ -74,18 +80,18 @@ stream: boot
 	cd build/board-boot/impl && ../sim/Vboot_tb +stream
 
 report:
-	python3 $(BOARD)/report.py $(PROJECT)
+	python3 $(LATTICE)/report.py "$(PROJECT)"
 
 DIAMOND_BIN ?= $(HOME)/lscc/diamond/3.14/bin/lin64
 timing:
-	@cd $(PROJECT)/impl && \
+	@cd "$(PROJECT)/impl" && \
 	test md_impl.ncd -nt md_impl_map.ncd && grep -q 'PAR_SUMMARY::Number of unrouted conns = 0' md_impl.par || \
 	{ echo "No completed route for this map"; exit 1; }
-	@cd $(PROJECT)/impl && \
+	@cd "$(PROJECT)/impl" && \
 	if ! command -v trce >/dev/null; then bindir="$(DIAMOND_BIN)"; source "$$bindir/diamond_env" || exit 1; fi; \
 	trce -e 32000 -fullname -sethld -clockdomain -sp 6 -sphld m -o paths.twr md_impl.ncd md_impl.prf > paths.log 2>&1 || \
 	{ tail -15 paths.log; exit 1; }
-	python3 $(BOARD)/timing.py $(PROJECT)/impl/paths.twr
+	python3 $(LATTICE)/timing.py "$(PROJECT)/impl/paths.twr"
 
 loader:
 	@mkdir -p build
@@ -94,10 +100,14 @@ loader:
 	build/loader
 
 prepare:
-	python3 $(BOARD)/prepare.py
+	python3 $(LATTICE)/prepare.py "$(BOARD)"
 
 map route:
-	$(BOARD)/diamond.sh $@
+	$(LATTICE)/diamond.sh "$(BOARD)" $@
 
 bit:
-	$(BOARD)/build.sh --no-load
+	$(LATTICE)/build.sh "$(BOARD)" --no-load
+
+.PHONY: icepi-zero icepi-xl
+icepi-zero icepi-xl:
+	$(MAKE) BOARD=$@ bit
