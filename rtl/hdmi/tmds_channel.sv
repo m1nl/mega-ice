@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: 2019 Sameer Puri
+// SPDX-License-Identifier: (MIT OR Apache-2.0) AND GPL-3.0-only
+// MegaIce integration by Mateusz Nalewajski, 2026.
+// Integration assisted by OpenAI Codex.
+
 // Implementation of HDMI Spec v1.4a Section 5.4: Encoding, Section 5.2.2.1: Video Guard Band, Section 5.2.3.3: Data Island Guard Bands.
 // By Sameer Puri https://github.com/sameer
 // Timing refactor and explanatory comments by OpenAI Codex (GPT-6).

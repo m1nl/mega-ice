@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: 2019 Sameer Puri
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// MegaIce integration by Mateusz Nalewajski, 2026.
+// Integration assisted by OpenAI Codex.
+
 // Implementation of HDMI SPD InfoFrame packet.
 // By Sameer Puri https://github.com/sameer
 

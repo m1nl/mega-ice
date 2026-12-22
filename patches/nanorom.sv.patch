@@ -1,13 +1,21 @@
 --- nanorom.sv
 +++ nanorom.sv
-@@ -28,5 +28,5 @@
+@@ -1,3 +1,7 @@
++// SPDX-License-Identifier: GPL-3.0-or-later AND GPL-3.0-only
++// MegaIce modifications by Mateusz Nalewajski, 2026.
++// Developed with AI assistance from OpenAI Codex.
++
+ //
+ // FX68K
+ //
+@@ -28,5 +32,5 @@
  localparam NADDR_WIDTH = 9;
  localparam NANO_WIDTH = 68;
 -localparam NANO_DEPTH = 336;
 +localparam NANO_DEPTH = 512;
 
  localparam BSER1_NMA = 'h003;
-@@ -2460,153 +2460,47 @@
+@@ -2460,153 +2464,47 @@
 
 -	wire [UADDR_WIDTH-1:2] baseAddr = uAddr[UADDR_WIDTH-1:2];
 -	logic [NADDR_WIDTH-1:2] orgBase;

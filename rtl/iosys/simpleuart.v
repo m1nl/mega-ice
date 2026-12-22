@@ -1,3 +1,7 @@
+// SPDX-License-Identifier: ISC
+// MegaIce integration by Mateusz Nalewajski, 2026.
+// Integration assisted by OpenAI Codex.
+
 /*
  *  PicoSoC - A simple example SoC using PicoRV32
  *

@@ -1,3 +1,8 @@
+// SPI master from Nandland (nandland/spi-master).
+// SPDX-License-Identifier: MIT
+// MegaIce integration by Mateusz Nalewajski, 2026.
+// Integration assisted by OpenAI Codex.
+
 ///////////////////////////////////////////////////////////////////////////////
 // Description: SPI (Serial Peripheral Interface) Master
 //              Creates master based on input configuration.

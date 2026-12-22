@@ -1,3 +1,7 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// MegaIce integration by Mateusz Nalewajski, 2026.
+// Integration assisted by OpenAI Codex.
+
 // SPI master module for picorv32 similar to simpleuart.v
 // This is mostly for sd card access.
 //

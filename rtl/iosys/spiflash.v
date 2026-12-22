@@ -1,3 +1,7 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// MegaIce integration by Mateusz Nalewajski, 2026.
+// Integration assisted by OpenAI Codex.
+
 // Spi flash module with two functions,
 // 1. Inital program loading from flash
 // 2. MMIO interface for R/W accesses to the flash

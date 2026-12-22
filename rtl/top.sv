@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 Mateusz Nalewajski
+// SPDX-License-Identifier: GPL-3.0-only
+// Developed with AI assistance from OpenAI Codex.
+
 module top (
     input  wire        sys_clk,
     input  wire        s0_n,

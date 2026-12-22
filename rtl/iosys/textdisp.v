@@ -1,3 +1,7 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// MegaIce modifications by Mateusz Nalewajski, 2026.
+// Developed with AI assistance from OpenAI Codex.
+
 // 32x28 text display in 8x8 font, with a picorv32 register I/O interface
 // to print characters to the display.
 

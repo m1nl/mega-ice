@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 Mateusz Nalewajski
+// SPDX-License-Identifier: GPL-3.0-only
+// Developed with AI assistance from OpenAI Codex.
+
 // Registered VRAM for normal MD H32/H40 strobes. The source must leave
 // six ticks before the first serial shift and 33 before a conflicting write.
 module vram (

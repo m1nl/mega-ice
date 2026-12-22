@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 Mateusz Nalewajski
+// SPDX-License-Identifier: GPL-3.0-only
+// Developed with AI assistance from OpenAI Codex.
+
 // One outstanding x16 transaction. SERV holds address, data and masks
 // until rv_ready. The flash loader holds each byte between strobes.
 // Only the cartridge stream needs storage to assemble a word.

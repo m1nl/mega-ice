@@ -1,3 +1,7 @@
+// SPDX-License-Identifier: GPL-3.0-or-later AND GPL-3.0-only
+// MegaIce modifications by Mateusz Nalewajski, 2026.
+// Developed with AI assistance from OpenAI Codex.
+
 //
 // FX68K
 //

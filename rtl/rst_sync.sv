@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 Mateusz Nalewajski
+// SPDX-License-Identifier: GPL-3.0-only
+// Developed with AI assistance from OpenAI Codex.
+
 // Only the SDRAM sequencer sees PLL lock. Its registered ready signal
 // releases each client independently after three local clock edges.
 module rst_sync (

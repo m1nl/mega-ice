@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: 2019 Sameer Puri
+// SPDX-License-Identifier: (MIT OR Apache-2.0) AND GPL-3.0-only
+// MegaIce modifications by Mateusz Nalewajski, 2026.
+// Developed with AI assistance from OpenAI Codex.
+
 `define LATTICE
 // Implementation of HDMI packet ECC calculation.
 // By Sameer Puri https://github.com/sameer

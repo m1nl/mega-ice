@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 Mateusz Nalewajski
+// SPDX-License-Identifier: GPL-3.0-only
+// Developed with AI assistance from OpenAI Codex.
+
 // x16, four banks, 13 row / 9 column. The SDRAM samples on the
 // falling system edge. Each client owns a slot every eight clocks.
 // phase        0     1     2     3     4     5     6     7

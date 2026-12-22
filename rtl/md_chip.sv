@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 Mateusz Nalewajski
+// SPDX-License-Identifier: GPL-3.0-only
+// Developed with AI assistance from OpenAI Codex.
+
 // ROM and work RAM share the console bus. Requests stay stable through done.
 // req_addr[21] selects WRAM. Only the SDRAM address uses the SSF2 bank map.
 module md_chip (

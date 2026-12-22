@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 Mateusz Nalewajski
+// SPDX-License-Identifier: GPL-3.0-only
+// Developed with AI assistance from OpenAI Codex.
+
 // The first PLL in the SNESTang board support generates 600/7 MHz.
 // VCO = (600/7) * 57 / 13 * 2 MHz.
 module md_pll (

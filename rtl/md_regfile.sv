@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 Mateusz Nalewajski
+// SPDX-License-Identifier: GPL-3.0-only
+// Developed with AI assistance from OpenAI Codex.
+
 // The EBRs continuously read actualRx/Y, registered by fx68k at T4.
 // Data first changes one tick later and is consumed at T1.
 // T3 writes use the selected addresses. Same-register writes in the
