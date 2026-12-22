@@ -1,5 +1,36 @@
 # IcePi Zero and IcePi Zero XL
 
+## Building from source
+
+Install Bash, GNU Make, GNU patch, Python 3.9 or newer and Diamond 3.14
+with licensed Synplify Pro. Put `diamondc` on your PATH. The firmware
+needs bare-metal RISC-V GCC with RV32I/ILP32 support, C headers and libgcc.
+Make looks for xPack 15.2.0-1 in `toolchain/` and then `firmware/toolchain/`.
+If neither contains the compiler, Make uses `riscv-none-elf-gcc` on your PATH.
+To choose another compiler, run
+`make firmware RISCV=/opt/xpack/bin/riscv-none-elf`.
+
+For an existing checkout, update the submodules before building.
+
+```sh
+git submodule sync -- Nuked-MD-FPGA
+git submodule update --init --recursive
+make firmware
+make bit                     # IcePi Zero
+make bit BOARD=icepi-xl      # IcePi Zero XL
+```
+
+To package both boards, run `./build.sh` from the repository root.
+It builds both bitstreams and copies them into `dist/` as
+`megaice-icepi-zero-<version>.bit` and `megaice-icepi-xl-<version>.bit`.
+The shared firmware is built separately with `make firmware`.
+The version defaults to `git describe --tags --always --dirty`.
+Use `./build.sh --version v1` to choose a label or
+`./build.sh --copy-only --version v1` to package existing builds.
+Copy-only mode cannot verify which revision produced them.
+
+## Diamond projects
+
 Run the commands below at the repository root. The default board is
 `icepi-zero`. Append `BOARD=icepi-xl` to any of the Make commands for the
 45F, including `make report BOARD=icepi-xl` and `make timing BOARD=icepi-xl`.
@@ -35,6 +66,12 @@ directories. The wrapper optionally uses `grc` in a terminal.
 ## Board programming
 
 Install openFPGALoader. Both boards use its `icepi-zero` profile.
+Choose the `icepi-zero` bitstream for 25F or `icepi-xl` for 45F.
+If you downloaded the files or ran `./build.sh`, substitute the paths
+to your `firmware.bin` and board-specific `.bit` file in the commands below.
+MegaIce and SNESTang share the same menu firmware. If a compatible
+version is already installed, skip the first command.
+
 The first command below writes the menu firmware
 to SPI flash. The second loads the FPGA temporarily. Both expect the
 outputs of `make firmware` and `make bit`.
@@ -52,6 +89,9 @@ skip loading. Neither wrapper writes flash.
 
 ## Reports
 
+Setup timing remains open on both boards. A bitstream can export
+successfully even when timing checks fail.
+
 Look in `build/<board>/build.log` for the overall build. Paths below
 are relative to `build/<board>/impl/`.
 
@@ -68,3 +108,18 @@ The expanded report requests up to 32,000 paths per preference and lists
 the 250 MHz HDMI I/O limit separately from serializer fabric timing.
 See [timing checks](../../DESIGN.md#timing-checks) for the assumptions
 behind the exceptions.
+
+## Development checks
+
+The board and chip builds regenerate [rtl/fx68k.sv](../../rtl/fx68k.sv)
+from the pinned submodule and [patches](../../patches). After changing
+a patch, run `python3 tools/patch_fx68k.py` and commit the regenerated file
+with it. Use `make check-fx68k` to check the tracked copy and
+`make check-nanorom` to compare all 544 defined microaddresses against
+the original decoder and image.
+
+See the [test guide](../../DESIGN.md#tests) for prerequisites and coverage.
+Run `make -j3 test` for the standard suite and `make vram-ebr vram-modes dma`
+for the Diamond EBR models, live mode switches and DMA phase sweep.
+Set `ECP5_LIB` if Diamond’s simulation library is outside the default location.
+Run `make -C firmware test` for the shared firmware tests.

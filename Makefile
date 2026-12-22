@@ -4,7 +4,7 @@ LATTICE := boards/lattice
 PROJECT := build/$(BOARD)$(MD_SUFFIX)
 # Use the known xPack installation if present, or a compiler on PATH.
 XPACK := toolchain/xpack-riscv-none-elf-gcc-15.2.0-1/bin/riscv-none-elf
-LOCAL_GCC := $(firstword $(wildcard $(XPACK)-gcc firmware/$(XPACK)-gcc ../snestang-firmware-picorv32/$(XPACK)-gcc))
+LOCAL_GCC := $(firstword $(wildcard $(XPACK)-gcc firmware/$(XPACK)-gcc))
 RISCV ?= $(if $(LOCAL_GCC),$(abspath $(LOCAL_GCC:-gcc=)),riscv-none-elf)
 export RISCV
 .DEFAULT_GOAL := help
