@@ -2,7 +2,7 @@
 
 Run the following commands at the repository root. The default strategy
 uses Synplify area optimization, EBR register storage, automatic packing,
-cost table 5 and NBR routing with CDR off. [prepare.py](prepare.py)
+cost table 2 and NBR routing with CDR off. [prepare.py](prepare.py)
 generates separate Synplify SDC and Diamond LPF files from [constraints](constraints).
 Build products stay in `build/icepi-zero/`.
 
@@ -44,7 +44,7 @@ are relative to `build/icepi-zero/impl/`.
 | --- | --- |
 | `md_impl.srr`, `md_impl.areasrr` | Synplify diagnostics and hierarchical usage |
 | `md_impl.mrp`, `md_impl.prf` | MAP usage, ASIC names and translated preferences |
-| `md_impl.dir/5_5.par`, `md_impl.par` | Live cost 5 PAR log and final route report |
+| `md_impl.dir/5_2.par`, `md_impl.par` | Live cost 2 PAR log and final route report |
 | `md_impl.twr` | Diamond timing report |
 | `paths.twr` | Expanded TRACE report from `make timing` |
 
