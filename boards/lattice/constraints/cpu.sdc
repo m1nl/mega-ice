@@ -1,48 +1,13 @@
-# Synplify sees RTL hierarchy. Both endpoints in each group are phase
-# enabled. Leave the enables themselves and every bus crossing at 1x.
-set_multicycle_path -from [get_cells {chip.board.m68k.excUnit.alub*}] -to [get_cells {chip.board.m68k.excUnit.alu.pswCcr*}] 2
-# T4 launches oper. T1 and T2 precede the next T3 flag capture.
-set_multicycle_path -from [get_cells {chip.board.m68k.excUnit.alu.oper[*]}] -to [get_cells {chip.board.m68k.excUnit.alu.pswCcr*}] 2
-set_multicycle_path -from [get_cells {chip.board.m68k.excUnit.alu.oper[*]}] -to [get_cells {chip.board.m68k.excUnit.alu.ccrCore*}] 2
-# Both endpoints update at T1, separated by T2, T3 and T4.
-set_multicycle_path -from [get_cells {chip.board.m68k.Ir[*]}] -to [get_cells {chip.board.m68k.microAddr*}] 3
-set_multicycle_path -from [get_cells {chip.board.m68k.Ir[*]}] -to [get_cells {chip.board.m68k.nanoAddr*}] 3
-# Ird and the microcode addresses update on T1.
-set_multicycle_path -from [get_cells {chip.board.m68k.Ird[*]}] -to [get_cells {chip.board.m68k.microAddr[*]}] 2
-set_multicycle_path -from [get_cells {chip.board.m68k.Ird[*]}] -to [get_cells {chip.board.m68k.nanoAddr[*]}] 2
-# Ird launches at T1. T2 and T3 precede T4 register selection.
-set_multicycle_path -from [get_cells {chip.board.m68k.Ird[*]}] -to [get_cells {chip.board.m68k.excUnit.actualRx[*]}] 2
-set_multicycle_path -from [get_cells {chip.board.m68k.Ird[*]}] -to [get_cells {chip.board.m68k.excUnit.byteNotSpAlign}] 2
-set_multicycle_path -from [get_cells {chip.board.m68k.Ird[*]}] -to [get_cells {chip.board.m68k.excUnit.rxIsAreg}] 2
-# The T3 flags and address result reach the next T1 after T4.
-set_multicycle_path -from [get_cells {chip.board.m68k.excUnit.alu.pswCcr[*]}] -to [get_cells {chip.board.m68k.microAddr[*]}] 2
-set_multicycle_path -from [get_cells {chip.board.m68k.excUnit.alu.pswCcr[*]}] -to [get_cells {chip.board.m68k.nanoAddr[*]}] 2
-set_multicycle_path -from [get_cells {chip.board.m68k.excUnit.auReg[*]}] -to [get_cells {chip.board.m68k.microAddr[*]}] 2
-set_multicycle_path -from [get_cells {chip.board.m68k.excUnit.auReg[*]}] -to [get_cells {chip.board.m68k.nanoAddr[*]}] 2
-# ALU feedback and flag captures only sample on T3.
-# nanoLatch loads or clears on Phi1, which cannot leave the sequencer in T2
-# for a T3 capture on the next clock. External reset forces T0.
-set_multicycle_path -from [get_cells {chip.board.m68k.nanoLatch[*]}] -to [get_cells {chip.board.m68k.excUnit.alu.pswCcr[*]}] 2
-set_multicycle_path -from [get_cells {chip.board.m68k.nanoLatch[*]}] -to [get_cells {chip.board.m68k.excUnit.alu.ccrCore[*]}] 2
-set_multicycle_path -from [get_cells {chip.board.m68k.excUnit.alu.ccrCore[*]}] -to [get_cells {chip.board.m68k.excUnit.alu.ccrCore[*]}] 2
-set_multicycle_path -from [get_cells {chip.board.m68k.excUnit.alu.ccrCore[*]}] -to [get_cells {chip.board.m68k.excUnit.alu.pswCcr[*]}] 2
-set_multicycle_path -from [get_cells {chip.board.m68k.excUnit.alu.pswCcr[*]}] -to [get_cells {chip.board.m68k.excUnit.alu.ccrCore[*]}] 2
-set_multicycle_path -from [get_cells {chip.board.m68k.excUnit.alu.pswCcr[*]}] -to [get_cells {chip.board.m68k.excUnit.alu.pswCcr[*]}] 2
-set_multicycle_path -from [get_cells {chip.board.m68k.excUnit.alu.row[*]}] -to [get_cells {chip.board.m68k.excUnit.alu.ccrCore[*]}] 2
-set_multicycle_path -from [get_cells {chip.board.m68k.excUnit.alu.row[*]}] -to [get_cells {chip.board.m68k.excUnit.alu.pswCcr[*]}] 2
-set_multicycle_path -from [get_cells {chip.board.m68k.excUnit.alub[*]}] -to [get_cells {chip.board.m68k.excUnit.alu.aluLatch[*]}] 2
-set_multicycle_path -from [get_cells {chip.board.m68k.excUnit.alub[*]}] -to [get_cells {chip.board.m68k.excUnit.alu.ccrCore[*]}] 2
-# T4 selects reach the T2 bus registers after T1. Exclude the T1 pre-bus captures.
-set_multicycle_path -from [get_cells {chip.board.m68k.excUnit.rxIsAreg}] -to [get_cells {chip.board.m68k.excUnit.Abd[*]}] 2
-set_multicycle_path -from [get_cells {chip.board.m68k.excUnit.rxIsAreg}] -to [get_cells {chip.board.m68k.excUnit.Dbd[*]}] 2
-set_multicycle_path -from [get_cells {chip.board.m68k.excUnit.ryIsAreg}] -to [get_cells {chip.board.m68k.excUnit.Abd[*]}] 2
-set_multicycle_path -from [get_cells {chip.board.m68k.excUnit.ryIsAreg}] -to [get_cells {chip.board.m68k.excUnit.Dbd[*]}] 2
-set_multicycle_path -from [get_cells {chip.board.m68k.nDecoder.Nanod.ablAbd}] -to [get_cells {chip.board.m68k.excUnit.Abd[*]}] 2
-set_multicycle_path -from [get_cells {chip.board.m68k.nDecoder.Nanod.rxl2ab}] -to [get_cells {chip.board.m68k.excUnit.Abd[*]}] 2
-set_multicycle_path -from [get_cells {chip.board.m68k.nDecoder.Nanod.ryl2ab}] -to [get_cells {chip.board.m68k.excUnit.Abd[*]}] 2
-set_multicycle_path -from [get_cells {chip.board.m68k.nDecoder.Nanod.ryl2db}] -to [get_cells {chip.board.m68k.excUnit.Dbd[*]}] 2
-# The T4 operation code reaches the T3 ALU latch after T1 and T2.
-set_multicycle_path -from [get_cells {chip.board.m68k.excUnit.alu.oper[*]}] -to [get_cells {chip.board.m68k.excUnit.alu.aluLatch[*]}] 2
+# Synplify wildcards stop at instance boundaries. Keep the register file
+# and ROMs separate. A 2x rule would mask overlapping 3x rules here.
+set cpu_regs [get_cells {chip.board.m68k.* chip.board.m68k.busArbiter.* chip.board.m68k.busControl.* \
+                         chip.board.m68k.sequencer.* chip.board.m68k.nDecoder.* chip.board.m68k.excUnit.* \
+                         chip.board.m68k.excUnit.alu.* chip.board.m68k.excUnit.dataIo.*}]
+set cpu_ir [get_cells {chip.board.m68k.Ir[*]}]
+set cpu_addr [get_cells {chip.board.m68k.microAddr* chip.board.m68k.nanoAddr*}]
+set_multicycle_path -from [remove_from_collection $cpu_regs $cpu_ir] -to $cpu_regs 2
+set_multicycle_path -from $cpu_ir -to [remove_from_collection $cpu_regs $cpu_addr] 2
+set_multicycle_path -from $cpu_ir -to $cpu_addr 3
 # Only CEN/ClkEn-launched T80 state with DIRSet tied low. Match whole
 # register families, including bit indices and synthesis replicas.
 # Never use u0/* as a source. NMI_s and oldnmi_n run at full rate.

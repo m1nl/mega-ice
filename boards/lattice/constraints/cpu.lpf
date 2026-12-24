@@ -1,47 +1,7 @@
-# Diamond mapped names include replicated decoder registers.
-MULTICYCLE FROM CELL "chip/board/m68k/excUnit/alub[*]" TO CELL "chip/board/m68k/excUnit/alu/pswCcr[*]" 2X ;
-# T4 launches oper. T1 and T2 precede the next T3 flag capture.
-MULTICYCLE FROM CELL "chip/board/m68k/excUnit/alu/oper[*]" TO CELL "chip/board/m68k/excUnit/alu/pswCcr[*]" 2X ;
-MULTICYCLE FROM CELL "chip/board/m68k/excUnit/alu/oper[*]" TO CELL "chip/board/m68k/excUnit/alu/ccrCore[*]" 2X ;
-# Both endpoints update at T1, separated by T2, T3 and T4.
+# Keep the T1-to-T1 exceptions last. Diamond gives later rules precedence.
+MULTICYCLE FROM CELL "chip/board/m68k/*" TO CELL "chip/board/m68k/*" 2X ;
 MULTICYCLE FROM CELL "chip/board/m68k/Ir[*]" TO CELL "chip/board/m68k/microAddr[*]" 3X ;
 MULTICYCLE FROM CELL "chip/board/m68k/Ir[*]" TO CELL "chip/board/m68k/nanoAddr[*]" 3X ;
-# Ird and the microcode addresses update on T1.
-MULTICYCLE FROM CELL "chip/board/m68k/Ird[*]" TO CELL "chip/board/m68k/microAddr[*]" 2X ;
-MULTICYCLE FROM CELL "chip/board/m68k/Ird[*]" TO CELL "chip/board/m68k/nanoAddr[*]" 2X ;
-# Ird launches at T1. T2 and T3 precede T4 register selection.
-MULTICYCLE FROM CELL "chip/board/m68k/Ird[*]" TO CELL "chip/board/m68k/excUnit/actualRx[*]" 2X ;
-MULTICYCLE FROM CELL "chip/board/m68k/Ird[*]" TO CELL "chip/board/m68k/excUnit/byteNotSpAlign" 2X ;
-MULTICYCLE FROM CELL "chip/board/m68k/Ird[*]" TO CELL "chip/board/m68k/excUnit/rxIsAreg" 2X ;
-# The T3 flags and address result reach the next T1 after T4.
-MULTICYCLE FROM CELL "chip/board/m68k/excUnit/alu/pswCcr[*]" TO CELL "chip/board/m68k/microAddr[*]" 2X ;
-MULTICYCLE FROM CELL "chip/board/m68k/excUnit/alu/pswCcr[*]" TO CELL "chip/board/m68k/nanoAddr[*]" 2X ;
-MULTICYCLE FROM CELL "chip/board/m68k/excUnit/auReg[*]" TO CELL "chip/board/m68k/microAddr[*]" 2X ;
-MULTICYCLE FROM CELL "chip/board/m68k/excUnit/auReg[*]" TO CELL "chip/board/m68k/nanoAddr[*]" 2X ;
-# ALU feedback and flag captures only sample on T3.
-# nanoLatch loads or clears on Phi1, which cannot leave the sequencer in T2
-# for a T3 capture on the next clock. External reset forces T0.
-MULTICYCLE FROM CELL "chip/board/m68k/nanoLatch[*]" TO CELL "chip/board/m68k/excUnit/alu/pswCcr[*]" 2X ;
-MULTICYCLE FROM CELL "chip/board/m68k/nanoLatch[*]" TO CELL "chip/board/m68k/excUnit/alu/ccrCore[*]" 2X ;
-MULTICYCLE FROM CELL "chip/board/m68k/excUnit/alu/ccrCore[*]" TO CELL "chip/board/m68k/excUnit/alu/ccrCore[*]" 2X ;
-MULTICYCLE FROM CELL "chip/board/m68k/excUnit/alu/ccrCore[*]" TO CELL "chip/board/m68k/excUnit/alu/pswCcr[*]" 2X ;
-MULTICYCLE FROM CELL "chip/board/m68k/excUnit/alu/pswCcr[*]" TO CELL "chip/board/m68k/excUnit/alu/ccrCore[*]" 2X ;
-MULTICYCLE FROM CELL "chip/board/m68k/excUnit/alu/pswCcr[*]" TO CELL "chip/board/m68k/excUnit/alu/pswCcr[*]" 2X ;
-MULTICYCLE FROM CELL "chip/board/m68k/excUnit/alu/row[*]" TO CELL "chip/board/m68k/excUnit/alu/ccrCore[*]" 2X ;
-MULTICYCLE FROM CELL "chip/board/m68k/excUnit/alu/row[*]" TO CELL "chip/board/m68k/excUnit/alu/pswCcr[*]" 2X ;
-MULTICYCLE FROM CELL "chip/board/m68k/excUnit/alub[*]" TO CELL "chip/board/m68k/excUnit/alu/aluLatch[*]" 2X ;
-MULTICYCLE FROM CELL "chip/board/m68k/excUnit/alub[*]" TO CELL "chip/board/m68k/excUnit/alu/ccrCore[*]" 2X ;
-# T4 selects reach the T2 bus registers after T1. Exclude the T1 pre-bus captures.
-MULTICYCLE FROM CELL "chip/board/m68k/excUnit/rxIsAreg" TO CELL "chip/board/m68k/excUnit/Abd[*]" 2X ;
-MULTICYCLE FROM CELL "chip/board/m68k/excUnit/rxIsAreg" TO CELL "chip/board/m68k/excUnit/Dbd[*]" 2X ;
-MULTICYCLE FROM CELL "chip/board/m68k/excUnit/ryIsAreg" TO CELL "chip/board/m68k/excUnit/Abd[*]" 2X ;
-MULTICYCLE FROM CELL "chip/board/m68k/excUnit/ryIsAreg" TO CELL "chip/board/m68k/excUnit/Dbd[*]" 2X ;
-MULTICYCLE FROM CELL "chip/board/m68k/nDecoder/Nanod.ablAbd" TO CELL "chip/board/m68k/excUnit/Abd[*]" 2X ;
-MULTICYCLE FROM CELL "chip/board/m68k/nDecoder/Nanod.rxl2ab" TO CELL "chip/board/m68k/excUnit/Abd[*]" 2X ;
-MULTICYCLE FROM CELL "chip/board/m68k/nDecoder/Nanod.ryl2ab" TO CELL "chip/board/m68k/excUnit/Abd[*]" 2X ;
-MULTICYCLE FROM CELL "chip/board/m68k/nDecoder/Nanod.ryl2db" TO CELL "chip/board/m68k/excUnit/Dbd[*]" 2X ;
-# The T4 operation code reaches the T3 ALU latch after T1 and T2.
-MULTICYCLE FROM CELL "chip/board/m68k/excUnit/alu/oper[*]" TO CELL "chip/board/m68k/excUnit/alu/aluLatch[*]" 2X ;
 # Only CEN/ClkEn-launched T80 state with DIRSet tied low. Match whole
 # register families, including bit indices and synthesis replicas.
 # Never use u0/* as a source. NMI_s and oldnmi_n run at full rate.

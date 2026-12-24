@@ -206,10 +206,15 @@ module chip_tb;
   end
   // Check the minimum launch-to-capture gaps used in the constraints.
   // nanoLatch can also be cleared outside T3 by reset or a bus error.
-  reg nano_written = 0;
+  reg  nano_written = 0;
+  wire cpu_phase = !dut.board.cold && (dut.board.m68k.enPhi1 || dut.board.m68k.enPhi2);
+  reg  previous_phase = 0;
   always @(posedge clk) begin
     if (nano_written && dut.board.m68k.enT3) $fatal(1, "nanoLatch to ALU flags spacing");
     nano_written <= dut.board.m68k.extReset || dut.board.m68k.rstUrom || dut.board.m68k.enT3;
+    // The VDP test reset can change the divider while the 68000 runs.
+    if (previous_phase && cpu_phase) $fatal(1, "Adjacent 68000 phases at tick %0d", cycles);
+    previous_phase <= cpu_phase;
   end
   integer last_t4 = -100, last_t1 = -100, last_t3 = -100, last_z = -100;
   integer min_z = 100, min_rf = 100, min_t1 = 100, switches = 0;

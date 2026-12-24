@@ -183,16 +183,19 @@ instances in the area report and all six ASIC preferences in the PRF.
 The LPF explicitly names each EBR. Recheck these names after changing
 the RTL or toolchain.
 
-The two-clock EBR output allowance needs at least three clocks from T4
-to T1. The instruction register and microcode addresses both update on
-T1. Both constraint files target `nanoAddr` for the nano-ROM address.
-The selected T4 register controls feed T2 bus registers
-after T1. The ALU operand and CCR paths are T3 to T3. The ALU operation code
-launches at T4 and both flag registers sample at T3. The two 2× paths
-from `nanoLatch` to `pswCcr` and `ccrCore` also cover error clears.
-A normal load or an error clear requires Phi1. Only Phi2 can advance
-T1 to T2, and external reset forces T0. This rules out a T3 capture
-on the clock immediately after either kind of write.
+The 68000 uses 2× for paths between CPU registers. This assumes at
+least two `fclk` ticks between active CPU phases. The chip regression
+checks that gap while the CPU runs, including software VDP reset.
+The rule matches endpoints, so it also covers paths that leave the
+CPU and return through the chipset, such as `rFC` to `rDtack`.
+
+`Ir` and the microcode addresses update at T1, with T2, T3 and T4
+between updates. In Diamond put the 3× rules for `Ir` to `microAddr`
+and `nanoAddr` after the 2× wildcard. Synplify gives the shorter
+constraint priority, so the SDC keeps these groups disjoint.
+The six register-file ASIC rules stay separate. Their 2× allowance
+accounts for one synchronous read tick between T4 and the T1 capture,
+which requires at least three ticks from T4 to T1.
 
 The YM3438 groups in `constraints/fm.sdc` and `constraints/fm.lpf` cover
 specific c2 launches and c1 captures. The phase generator leaves at least
