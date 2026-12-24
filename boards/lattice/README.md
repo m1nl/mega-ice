@@ -44,8 +44,8 @@ Run the commands below at the repository root. The default board is
 and assembles `md.sdc` and `md.lpf` from the [shared constraints](constraints).
 Only the 25F project includes [hdmi-25f.lpf](../icepi-zero/hdmi-25f.lpf).
 The XL uses automatic HDMI placement. Both strategies start with Synplify
-area optimization, EBR register storage, automatic packing, cost table 2
-and NBR routing with CDR off.
+area optimization, EBR register storage, automatic packing and NBR routing
+with CDR off. The 25F uses placement cost table 4 and the 45F uses table 2.
 
 | Command | Result |
 | --- | --- |
@@ -99,7 +99,8 @@ are relative to `build/<board>/impl/`.
 | --- | --- |
 | `md_impl.srr`, `md_impl.areasrr` | Synplify diagnostics and hierarchical usage |
 | `md_impl.mrp`, `md_impl.prf` | MAP usage, ASIC names and translated preferences |
-| `md_impl.dir/5_2.par`, `md_impl.par` | Live cost 2 PAR log and final route report |
+| `md_impl.dir/5_4.par` (25F), `md_impl.dir/5_2.par` (45F) | Live PAR log |
+| `md_impl.par` | Final route report |
 | `md_impl.twr` | Diamond timing report |
 | `paths.twr` | Expanded TRACE report from `make timing` |
 
