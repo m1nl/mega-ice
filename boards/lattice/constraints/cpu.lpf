@@ -2,30 +2,14 @@
 MULTICYCLE FROM CELL "chip/board/m68k/*" TO CELL "chip/board/m68k/*" 2X ;
 MULTICYCLE FROM CELL "chip/board/m68k/Ir[*]" TO CELL "chip/board/m68k/microAddr[*]" 3X ;
 MULTICYCLE FROM CELL "chip/board/m68k/Ir[*]" TO CELL "chip/board/m68k/nanoAddr[*]" 3X ;
-# Only CEN/ClkEn-launched T80 state with DIRSet tied low. Match whole
-# register families, including bit indices and synthesis replicas.
-# Never use u0/* as a source. NMI_s and oldnmi_n run at full rate.
-# External NMI inputs, bus data, the wrapper and CEN stay at 1x.
-# Diamond wildcards cross hierarchy. R* includes Regs/Regs* and
-# u0/* includes register-file destinations.
-MULTICYCLE FROM CELL "chip/board/z80/u0/A*" TO CELL "chip/board/z80/u0/*" 3X ;
-MULTICYCLE FROM CELL "chip/board/z80/u0/B*" TO CELL "chip/board/z80/u0/*" 3X ;
-MULTICYCLE FROM CELL "chip/board/z80/u0/F*" TO CELL "chip/board/z80/u0/*" 3X ;
-MULTICYCLE FROM CELL "chip/board/z80/u0/Halt_FF*" TO CELL "chip/board/z80/u0/*" 3X ;
-MULTICYCLE FROM CELL "chip/board/z80/u0/I*" TO CELL "chip/board/z80/u0/*" 3X ;
-MULTICYCLE FROM CELL "chip/board/z80/u0/MCycle*" TO CELL "chip/board/z80/u0/*" 3X ;
-MULTICYCLE FROM CELL "chip/board/z80/u0/NMICycle*" TO CELL "chip/board/z80/u0/*" 3X ;
-MULTICYCLE FROM CELL "chip/board/z80/u0/No_BTR*" TO CELL "chip/board/z80/u0/*" 3X ;
-MULTICYCLE FROM CELL "chip/board/z80/u0/PC*" TO CELL "chip/board/z80/u0/*" 3X ;
-MULTICYCLE FROM CELL "chip/board/z80/u0/Pre*" TO CELL "chip/board/z80/u0/*" 3X ;
-MULTICYCLE FROM CELL "chip/board/z80/u0/Q_*" TO CELL "chip/board/z80/u0/*" 3X ;
-MULTICYCLE FROM CELL "chip/board/z80/u0/R*" TO CELL "chip/board/z80/u0/*" 3X ;
-MULTICYCLE FROM CELL "chip/board/z80/u0/Save_ALU_r*" TO CELL "chip/board/z80/u0/*" 3X ;
-MULTICYCLE FROM CELL "chip/board/z80/u0/SP*" TO CELL "chip/board/z80/u0/*" 3X ;
-MULTICYCLE FROM CELL "chip/board/z80/u0/TState*" TO CELL "chip/board/z80/u0/*" 3X ;
-MULTICYCLE FROM CELL "chip/board/z80/u0/WZ*" TO CELL "chip/board/z80/u0/*" 3X ;
-MULTICYCLE FROM CELL "chip/board/z80/u0/XY_*" TO CELL "chip/board/z80/u0/*" 3X ;
-MULTICYCLE FROM CELL "chip/board/z80/u0/Z16_r*" TO CELL "chip/board/z80/u0/*" 3X ;
+# The T80 state advances on CEN. The NMI detector observes every fclk.
+# Keep the two 1x overrides after the core wildcard.
+MULTICYCLE FROM CELL "chip/board/z80/u0/*" TO CELL "chip/board/z80/u0/*" 3X ;
+MULTICYCLE FROM CELL "chip/board/z80/u0/NMI_s" TO CELL "chip/board/z80/u0/*" 1X ;
+MULTICYCLE FROM CELL "chip/board/z80/u0/oldnmi_n" TO CELL "chip/board/z80/u0/*" 1X ;
+# A T2 opcode fetch cannot change the very next read strobe decision.
+MULTICYCLE FROM CELL "chip/board/z80/u0/IR[*]" TO CELL "chip/board/z80/RD_n" 2X ;
+MULTICYCLE FROM CELL "chip/board/z80/u0/IR[*]" TO CELL "chip/board/z80/MREQ_n" 2X ;
 # Three guarded clocks after chipset release. Keep reset assertion,
 # memory_hold, bus sources and all other destinations at one clock.
 MULTICYCLE FROM CELL "chip/initializing" TO CELL "chip/req" 3X ;

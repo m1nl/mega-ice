@@ -201,13 +201,19 @@ The YM3438 groups in `constraints/fm.sdc` and `constraints/fm.lpf` cover
 specific c2 launches and c1 captures. The phase generator leaves at least
 one intervening tick.
 
-The T80 rules select CEN-qualified register families. Diamond's LPF
-wildcards cross hierarchy boundaries, so `u0/R*` includes the register
-file. Synplify's `u0.*` stops at the instance. The SDC names
-`u0.Regs.Regs*` explicitly for both launches and captures. When updating
-T80, check the matched registers in `impl/md_impl_synplify.lpf` and the
-multicycle groups in TRACE. Keep the full-rate NMI detector, incoming
-data, bus wrapper and clock enable generators at single-cycle timing.
+With `DIRSet` tied low, the T80 core uses 3× timing for paths launched
+by CEN-qualified state. The NMI detector samples every `fclk`. Keep the
+1× overrides for `NMI_s` and `oldnmi_n` after the Diamond core wildcard.
+Synplify excludes these sources and names the nested `u0.Regs.Regs*`
+register file explicitly because its wildcards stop at instance boundaries.
+When updating T80, check the matched registers in `impl/md_impl_synplify.lpf`
+and the multicycle groups in TRACE for any new full-rate sources.
+
+Only `IR` to `RD_n` and `MREQ_n` gets 2× timing across the T80 wrapper.
+Normal and indexed CB opcode fetches load `IR` at T2. Even if the falling
+phase arrives on the next tick, the strobes hold their values or take
+fixed values independent of the new opcode. Keep incoming data, clock
+enables and all other wrapper paths, including `Wait_s` to `WZ`, at 1×.
 
 The [25F HDMI placement constraints](boards/icepi-zero/hdmi-25f.lpf)
 keep each two-bit `shift_r` stage with its `out` registers in a 2×2 group
