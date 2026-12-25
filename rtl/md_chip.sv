@@ -85,6 +85,10 @@ module md_chip (
   // A16..A21 of the byte address select 64 KiB cartridge pages.
   wire [21:0] rom_addr = {1'b0, cart_addr[20:15] & rom_mask[5:0], cart_addr[14:0]};
   wire [21:0] wram_req_addr = {1'b1, 6'b0, wram_addr};
+  // Select zero for WRAM on the data inputs, keeping the page bits on
+  // the same clock enable as the rest of the address.
+  wire [ 5:0] req_page  /* synthesis syn_keep=1 */;
+  assign req_page = rom_addr[20:15] & {6{rom_access}};
   reg last_access_valid = 0, prev_write = 0;
   reg  [15:0] last_read_data;
   // Compare both addresses while the VDP decodes CAS. Keep the late ROM
@@ -102,7 +106,7 @@ module md_chip (
       // Leave the payload untouched while reset or a request is pending.
       // Across DMA gaps retain the last address for comparison.
       if (!req || done) begin
-        if (access) req_addr <= rom_access ? rom_addr : wram_req_addr;
+        if (access) req_addr <= {!rom_access, req_page, rom_access ? rom_addr[14:0] : wram_addr};
         req_data <= wram_wdata;
         req_we   <= wram_write ? wram_byte_en : 2'b0;
       end
