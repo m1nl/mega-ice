@@ -187,6 +187,27 @@ module pads_tb;
     check_leds(2'b01);
     force dut.usb.connerr = 2'b10;
     check_leds(2'b00);
+    // Keep USB inputs idle while resetting the pads mid-handshake on both enable phases.
+    force dut.rst_uclk_n = 0;
+    repeat (4) @(negedge uclk);
+    for (integer phase = 0; phase < 2; phase++) begin
+      port = phase[0];
+      repeat (2) begin
+        sample (0, 6'h33);
+        sample (1, 6'h3f);
+      end
+      sample (0, 6'h30);
+      if (dut.chip.pads[0].pad.pad_ce != phase[0]) @(negedge fclk);
+      if (dut.chip.pads[0].pad.pad_ce !== phase[0]) $fatal(1, "Missing pad_ce phase %b", phase[0]);
+      reset = 1;
+      th    = 2'b11;
+      @(negedge fclk);
+      if (idle !== 2'b11 || dut.chip.pad_in[!port] !== 7'h7f) $fatal(1, "Pad failed to reset with pad_ce=%b", phase[0]);
+      reset = 0;
+      sample (1, 6'h3f);
+      sample (0, 6'h33);
+      sample (1, 6'h3f);
+    end
     $display("SERV buttons, five LEDs, PCM-enabled PWM, reset, disconnect, reconnect and USB error passed");
     $display("M30 and XInput, player order, six-button reads, timeout and TH pullup passed");
     $finish;

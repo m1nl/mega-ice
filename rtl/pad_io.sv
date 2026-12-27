@@ -66,30 +66,32 @@ assign port_out = (~port_dir & port_in) | (port_dir & {1'b1, pdata});
 
 reg       TH;
 reg [1:0] JCNT;
+
 // MiSTer clocks the pad at 53.69 MHz. IcePi uses a 107.38 MHz clock.
-reg pad_ce = 0;
+reg pad_ce = 1'b0;
 always @(posedge clk) pad_ce <= ~pad_ce;
-always @(posedge clk) if (pad_ce) begin
-	reg [16:0] JTMR;  // Saturates at 131071, above the 81200-tick timeout.
-	reg [10:0] FLTMR;
 
-	reg THd;
+// Keep the edge history and timers at module scope so Synplify preserves pad_ce.
+reg [16:0] JTMR;  // Saturates at 131071, above the 81200-tick timeout.
+reg [10:0] FLTMR;
+reg THd;
 
+always @(posedge clk) begin
 	if(reset) begin
-		TH   <= 1;
-        JCNT <= 0;
-        THd <= 1;
-        JTMR <= 0;
-        FLTMR <= 0;
+		TH    <= 1;
+		JCNT  <= 0;
+		THd   <= 1;
+		JTMR  <= 0;
+		FLTMR <= 0;
 	end
-	else begin
+	else if(pad_ce) begin
 		if(~&FLTMR) FLTMR <= FLTMR + 1'd1;
 		if(~port_dir[6]) begin
 			TH <= port_in[6];
 			FLTMR <= 0;
 		end
 		else if(FLTMR == (210*7)) TH <= 1;
-	
+
 		THd <= TH;
 		if(JTMR > (11600*7) || ~MODE) JCNT <= 0;
 		if(~THd & TH) JCNT <= JCNT + 1'd1;
@@ -99,14 +101,15 @@ always @(posedge clk) if (pad_ce) begin
 	end
 end
 
-always @(posedge clk) if (pad_ce) begin
-	priority casex({SMS,JCNT,TH})
-		4'b1XXX: pdata <= { ~P_C,     ~P_B, ~P_RIGHT, ~P_LEFT, ~P_DOWN, ~P_UP}; 
+always @(posedge clk) begin
+	if(reset) pdata <= 6'h3f;
+	else if(pad_ce) priority casez({SMS,JCNT,TH})
+		4'b1???: pdata <= { ~P_C,     ~P_B, ~P_RIGHT, ~P_LEFT, ~P_DOWN, ~P_UP};
 		4'b0100: pdata <= { ~P_START, ~P_A,   1'b0,     1'b0,    1'b0,   1'b0};
 		4'b0110: pdata <= { ~P_START, ~P_A,   1'b1,     1'b1,    1'b1,   1'b1};
 		4'b0111: pdata <= { ~P_C,     ~P_B, ~P_MODE,  ~P_X,    ~P_Y,    ~P_Z };
-		4'b0XX1: pdata <= { ~P_C,     ~P_B, ~P_RIGHT, ~P_LEFT, ~P_DOWN, ~P_UP};
-		4'b0XX0: pdata <= { ~P_START, ~P_A,   1'b0,     1'b0,  ~P_DOWN, ~P_UP};
+		4'b0??1: pdata <= { ~P_C,     ~P_B, ~P_RIGHT, ~P_LEFT, ~P_DOWN, ~P_UP};
+		4'b0??0: pdata <= { ~P_START, ~P_A,   1'b0,     1'b0,  ~P_DOWN, ~P_UP};
 	endcase
 end
 
@@ -115,6 +118,11 @@ end
 reg   [8:0] dx,dy;
 reg   [4:0] mdata;
 reg  [10:0] curdx,curdy;
+reg old_stb;
+reg mtrd,mtrd2;
+reg [3:0] cnt;
+reg [8:0] delay;
+
 wire [10:0] newdx = curdx + {{3{MOUSE[4]}},MOUSE[15:8]};
 wire [10:0] newdy = MOUSE_FLIPY ? (curdy - {{3{MOUSE[5]}},MOUSE[23:16]}) : (curdy + {{3{MOUSE[5]}},MOUSE[23:16]});
 
@@ -122,11 +130,6 @@ wire MTH = port_in[6] & ~port_dir[6];
 wire MTR = port_in[5] & ~port_dir[5];
 
 always @(posedge clk) begin
-	reg old_stb;
-	reg mtrd,mtrd2;
-	reg [3:0] cnt;
-	reg [8:0] delay;
-	
 	if(!delay) begin
 		if(mtrd ^ MTR) delay <= 1;
 	end
@@ -157,7 +160,7 @@ always @(posedge clk) begin
 			else curdy <= newdy;
 		end;
 	end
-	
+
 	case(cnt)
 			0: mdata <= 4'b1011;
 			1: mdata <= 4'b1111;
@@ -186,15 +189,14 @@ reg [5:0] jdo; // Justifier
 reg gth;
 reg jth;
 reg mth;
+reg jgunsel; // Justifier blue gun or pink gun.
+reg jgunen;  // Justifier gun enabled.
+reg mrsten;  // Menacer RST signal level
 
 wire [6:0] gdata = GUN_TYPE ? {gth & jth, jdo} : {gth & mth, mdo};
 wire [6:4] gdi   = port_in[6:4] | port_dir[6:4];
 
 always @(posedge clk) begin
-	reg jgunsel; // Justifier blue gun or pink gun.
-	reg jgunen;  // Justifier gun enabled.
-	reg mrsten;  // Menacer RST signal level
-
 	if(reset) begin
 		jth  <= 1;
 		mth  <= 1;
