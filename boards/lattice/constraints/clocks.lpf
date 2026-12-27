@@ -9,6 +9,8 @@ BLOCK PATH TO PORT "led[*]" ;
 BLOCK PATH TO CELL "led_pwm[*]" ;
 # These two USB report flags only drive the player LEDs.
 BLOCK PATH TO CELL "ports*pad_seen[*]" ;
+# Only the first USB synchronizer stage samples the SERV overlay flag.
+BLOCK PATH FROM CELL "iosys/overlay_buf" TO CELL "osd_sync[0]" ;
 # S0 is asynchronous. Keep the host button synchronizer stages timed.
 BLOCK PATH FROM PORT "s0_n" ;
 # The console and SDRAM share fclk. Keep the two stages of each

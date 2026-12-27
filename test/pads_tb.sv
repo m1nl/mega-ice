@@ -10,7 +10,7 @@ module pads_tb;
   always #7 hclk = ~hclk;
   reg  [3:0] status = 0;
   wire       ready = status[2], loading = status[1], running = status[0], boot_error = status[3];
-  reg reset = 1, packet_start = 0, packet_valid = 0, port = 0;
+  reg reset = 1, packet_start = 0, packet_valid = 0, port = 0, overlay = 0;
   wire       reset_n = !reset;
   reg  [7:0] data = 0;
   task cfg(input [2:0] index, input [7:0] value);
@@ -33,9 +33,7 @@ module pads_tb;
     if (actual !== {level, expected}) $fatal(1, "USB%0d TH=%b got %b expected %b", port, level, actual, expected);
     if (dut.chip.pad_in[port] !== 7'h7f) $fatal(1, "Other player affected");
   endtask
-  task report(input reg [79:0] payload, input integer count, input reg [11:0] keys);
-    reg [5:0] normal, low;
-    reg [11:0] menu;
+  task send_report(input reg [79:0] payload, input integer count);
     @(negedge uclk);
     packet_start = 1;
     @(negedge uclk);
@@ -48,15 +46,12 @@ module pads_tb;
     end
     packet_valid = 0;
     repeat (6) @(negedge uclk);
+  endtask
+  task poll_pad(input reg [11:0] keys);
+    reg [5:0] normal, low;
     normal = ~{keys[6:5], keys[0], keys[1], keys[2], keys[3]};
     low    = {~keys[7], ~keys[4], 2'b00, ~keys[2], ~keys[3]};
     sample (1, normal);
-    // SERV packs R L X A Right Left Down Up Start Select Y B.
-    menu = {
-      keys[6], keys[11], keys[9], keys[4], keys[0], keys[1], keys[2], keys[3], keys[7], keys[8], keys[10], keys[5]
-    };
-    if (dut.menu_buttons !== (port ? {12'b0, menu} : {menu, 12'b0}))
-      $fatal(1, "USB%0d menu buttons %h expected %h", port, dut.menu_buttons, menu);
     repeat (2) begin
       sample (0, low);
       sample (1, normal);
@@ -66,8 +61,58 @@ module pads_tb;
     sample (0, {low[5:4], 4'hf});
     sample (1, normal);
   endtask
+  task report(input reg [79:0] payload, input integer count, input reg [11:0] keys);
+    reg [11:0] menu;
+    send_report(payload, count);
+    poll_pad(keys);
+    // SERV packs R L X A Right Left Down Up Start Select Y B.
+    menu = {
+      keys[6], keys[11], keys[9], keys[4], keys[0], keys[1], keys[2], keys[3], keys[7], keys[8], keys[10], keys[5]
+    };
+    if (dut.menu_buttons !== (port ? {12'b0, menu} : {menu, 12'b0}))
+      $fatal(1, "USB%0d menu buttons %h expected %h", port, dut.menu_buttons, menu);
+  endtask
   task m30(input reg [7:0] right, input reg [7:0] mid, input reg [7:0] left, input reg [11:0] keys);
     report({8'd0, 24'h7f0800, left, mid, right, 24'h71da30}, 9, keys);
+  endtask
+  task check_osd;
+    reset = 1;
+    repeat (6) @(negedge uclk);
+    reset = 0;
+    for (integer p = 0; p < 2; p++) begin
+      port = p[0];
+      cfg(5, 7);
+      cfg(6, 8'hb9);
+      cfg(7, 1);
+    end
+    // Open with a button already held, then navigate using both M30s.
+    m30(8, 0, 0, 12'h010);
+    overlay = 1;
+    repeat (5) @(negedge uclk);
+    poll_pad(0);
+    port = 0;
+    send_report(72'h7f0800_c003cf_71da30, 9);  // All face buttons, Start and Mode
+    poll_pad(0);
+    port = 1;
+    send_report(72'h7f0800_040100_71da30, 9);  // Select + Right
+    poll_pad(0);
+    if (dut.menu_buttons !== 24'hf0f084) $fatal(1, "OSD menu input %h", dut.menu_buttons);
+    overlay = 0;
+    repeat (5) @(negedge uclk);
+    poll_pad(0);
+    send_report(72'h7f0800_040000_71da30, 9);  // Right still held
+    poll_pad(0);
+    // Player 1 can resume while player 2 is still holding buttons.
+    send_report(72'h7f0800_000000_71da30, 9);
+    send_report(72'h7f0800_000002_71da30, 9);
+    poll_pad(12'h200);
+    send_report(72'h7f0800_000000_71da30, 9);
+    port = 0;
+    poll_pad(0);
+    m30(0, 0, 0, 0);
+    m30(0, 0, 64, 12'h800);
+    m30(0, 0, 0, 0);
+    $display("OSD masking, six-button polling and independent release passed");
   endtask
   task check_leds(input [1:0] players);
     reg [4:0] expected;
@@ -102,6 +147,7 @@ module pads_tb;
     force dut.sdram_ready = ready;
     force dut.loading = loading;
     force dut.running = running;
+    force dut.overlay = overlay;
     force dut.boot_error = boot_error;
     force dut.fclk = fclk;
     force dut.uclk = uclk;
@@ -187,6 +233,8 @@ module pads_tb;
     check_leds(2'b01);
     force dut.usb.connerr = 2'b10;
     check_leds(2'b00);
+    force dut.usb.connerr = 0;
+    check_osd();
     // Keep USB inputs idle while resetting the pads mid-handshake on both enable phases.
     force dut.rst_uclk_n = 0;
     repeat (4) @(negedge uclk);

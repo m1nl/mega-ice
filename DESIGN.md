@@ -310,8 +310,14 @@ requests after two `fclk` synchronizer stages and asserts chipset reset
 one `fclk` edge later. SERV clears the cartridge settings synchronously
 on the next `mclk` edge.
 
-The USB host latches each player's buttons on `uclk`. SERV and the console
-sample those levels directly on `mclk` and `fclk`. These paths are excluded
+The USB host latches each player's buttons on `uclk`. SERV always sees the
+live buttons. Two registers synchronize the OSD flag into `uclk`. While the
+OSD is open, both console ports report released buttons and continue the
+six-button handshake. After it closes, each player resumes independently
+once all buttons and directions on that pad are released.
+
+SERV and the console sample their respective button levels directly on
+`mclk` and `fclk`. These paths are excluded
 from timing analysis. Without receive synchronizers, a sample during a
 report change can become metastable or mix old and new button states.
 
@@ -380,7 +386,7 @@ Individual Make targets can be run separately.
 
 | Target | Checks |
 | --- | --- |
-| `pads` | M30 and XInput, menu buttons, five LEDs and PWM, both players, six-button handshake, timeout and floating TH |
+| `pads` | M30 and XInput, OSD masking and independent release, five LEDs and PWM, both players, six-button handshake, timeout and floating TH |
 | `regfile` | 20,000 dual-port writes, including collisions and mixed byte masks |
 | `memory` | PLL and SDRAM startup, four reset domains, S0 during a write, continuous refresh, concurrent traffic at 456:91, toggle spacing, payload stability, byte masks, WRAM selection, load and abort |
 | `vram` | Registered reads, serial snapshot, interrupted transfer, repeated writes and column wrap |

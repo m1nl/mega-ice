@@ -6,6 +6,8 @@ create_clock -name hclk5 -period 2.660 [get_nets {pll2.hclk5}]
 create_clock -name hclk -period 13.300 [get_nets {pll2.hclk}]
 # Synplify caps long periods. Use 10 us as a conservative bound on 48 kHz.
 create_clock -name clk_audio -period 10000 [get_nets {video.clk_audio}]
+# The mclk/uclk exception covers iosys.overlay_buf to osd_sync[0].
+# Both osd_sync stages use uclk, so their local path remains timed.
 set_clock_groups -asynchronous -group [get_clocks {fclk mclk}] -group [get_clocks {uclk}] -group [get_clocks {hclk hclk5}] -group [get_clocks {clk_audio}]
 # Status LEDs have no external timing requirement.
 set_false_path -to [get_ports {led[*]}]

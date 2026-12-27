@@ -108,6 +108,13 @@ module top (
   wire [1:0] game_left, game_right, game_up, game_down;
   wire [1:0] game_a, game_b, game_x, game_y, game_select, game_start;
   wire [7:0] game_extra;
+  // Check for release in the USB clock domain, where each report updates together.
+  wire       overlay;
+  (* ASYNC_REG="TRUE" *)reg  [1:0] osd_sync;
+  always @(posedge uclk)
+    if (!rst_uclk_n) osd_sync <= 2'b11;
+    else osd_sync <= {osd_sync[0], overlay};
+
   // Both consumers sample the USB host's latched button levels asynchronously.
   wire [23:0] menu_buttons, pad_buttons;
   assign usb_pull_dp = 0;
@@ -175,7 +182,7 @@ module top (
       game_b[p]
     };
     // MiSTer order: Z Y X Mode Start C B A Up Down Left Right.
-    assign pad_buttons[12*(1-p)+:12] = {
+    wire [11:0] keys = {
       z,
       game_y[p],
       game_x[p],
@@ -189,12 +196,18 @@ module top (
       game_left[p],
       game_right[p]
     };
+    // Keep polling both pads. Each player resumes after releasing all controls.
+    reg masked;
+    always @(posedge uclk)
+      if (!rst_uclk_n || osd_sync[1]) masked <= 1;
+      else if (keys == 0) masked <= 0;
+    assign pad_buttons[12*(1-p)+:12] = masked ? 12'b0 : keys;
   end
 
   // ---------------------------------------------------------------------------
   // SERV firmware, menu and cartridge loading
   // ---------------------------------------------------------------------------
-  wire overlay, flash_clk, abort_load;
+  wire flash_clk, abort_load;
   wire rv_valid, rv_ready;
   wire [7:0] osd_x, osd_y;
   wire [14:0] osd_color;
