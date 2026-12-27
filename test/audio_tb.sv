@@ -8,6 +8,9 @@ module audio_tb;
   reg [15:0] psg;
   integer i, scan, sum_l, sum_r;
   integer expected_l = 0, expected_r = 0;
+`ifndef MD_YM3438
+  reg [17:0] prev_mix_l = 0, prev_mix_r = 0;
+`endif
 `ifdef MD_NO_AUDIO_FILTER
   reg last_toggle = 0;
   function automatic [15:0] clamp(input integer sample);
@@ -40,8 +43,10 @@ module audio_tb;
         if ($bits(dut.left) != 16 || dut.left !== dut.chip.board.A_L || dut.right !== dut.chip.board.A_R)
           $fatal(1, "YM3438 mix mismatch at %0d", i);
 `else
-        if ($bits(dut.left) != 18 || dut.left !== dut.chip.board.A_L_2612 || dut.right !== dut.chip.board.A_R_2612)
+        if ($bits(dut.left) != 18 || dut.left !== prev_mix_l || dut.right !== prev_mix_r)
           $fatal(1, "YM2612 mix mismatch at %0d", i);
+        prev_mix_l = dut.chip.board.A_L_2612;
+        prev_mix_r = dut.chip.board.A_R_2612;
 `endif
         sum_l = sum_l + $signed(dut.left);
         sum_r = sum_r + $signed(dut.right);

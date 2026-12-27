@@ -126,7 +126,9 @@ The FM core multiplexes its output over 24 slots of 84 clocks each.
 The default YM2612 DAC drives one slot per channel. Each signed ladder
 output is multiplied by three before adding PSG to match the nominal
 level of the three active slots in YM3438 mode. The two multipliers
-target ECP5 DSP blocks. The YM2612 mix uses 18 bits and a 29-bit accumulator.
+target ECP5 DSP blocks. The mixer registers both products and the PSG
+sample on the same `fclk` edge, adding one clock of latency to the YM2612
+path. The YM2612 mix uses 18 bits and a 29-bit accumulator.
 `YM_DAC=3438` defines `MD_YM3438` and selects the original 16-bit linear
 mix and 27-bit accumulator. Synthesis discards the unused DAC path.
 

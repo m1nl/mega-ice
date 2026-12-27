@@ -206,10 +206,19 @@ module md_chip #(
     // before mixing in PSG, preserving the signed idle codes and +256 peak.
     wire signed [10:0] gain_l  /* synthesis syn_multstyle="block_mult" */;
     wire signed [10:0] gain_r  /* synthesis syn_multstyle="block_mult" */;
-    assign gain_l  = ladder_l * 11'sd3;
-    assign gain_r  = ladder_r * 11'sd3;
-    assign audio_l = {gain_l[10], gain_l, 6'b0} + {2'b0, psg};
-    assign audio_r = {gain_r[10], gain_r, 6'b0} + {2'b0, psg};
+    assign gain_l = ladder_l * 11'sd3;
+    assign gain_r = ladder_r * 11'sd3;
+
+    // Pipeline the DSP outputs before mixing and keep PSG aligned with FM.
+    reg signed [10:0] gain_l_d = 0, gain_r_d = 0;
+    reg [15:0] psg_d = 0;
+    always @(posedge clk) begin
+      gain_l_d <= gain_l;
+      gain_r_d <= gain_r;
+      psg_d    <= psg;
+    end
+    assign audio_l = {gain_l_d[10], gain_l_d, 6'b0} + {2'b0, psg_d};
+    assign audio_r = {gain_r_d[10], gain_r_d, 6'b0} + {2'b0, psg_d};
   end
   md_board board (
       .MCLK2               (clk),
