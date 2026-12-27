@@ -25,19 +25,23 @@ EOF
 printf '#!/bin/sh\nexit 1\n' >bin/openFPGALoader
 chmod +x bin/*
 
-unset YM_DAC AUDIO_FILTER
+unset YM_DAC AUDIO_FILTER AUDIO_RESAMPLER
 ./build.sh --version test
 python3 "$root/test/boards.py"
 for board in icepi-zero icepi-xl; do
     [[ $(<"dist/megaice-$board-test.bit") == "$board-test" ]]
 done
 
-YM_DAC=3438 AUDIO_FILTER=1 ./build.sh --version linear
+YM_DAC=3438 AUDIO_FILTER=1 AUDIO_RESAMPLER=1 ./build.sh --version linear
 python3 "$root/test/boards.py" MD_YM3438
 AUDIO_FILTER=0 ./build.sh --version unfiltered
 python3 "$root/test/boards.py" MD_NO_AUDIO_FILTER
-YM_DAC=3438 AUDIO_FILTER=0 ./build.sh --version original
-python3 "$root/test/boards.py" MD_YM3438 MD_NO_AUDIO_FILTER
+AUDIO_RESAMPLER=0 ./build.sh --version direct
+python3 "$root/test/boards.py" MD_NO_AUDIO_RESAMPLER
+YM_DAC=3438 AUDIO_FILTER=0 AUDIO_RESAMPLER=0 ./build.sh --version original
+python3 "$root/test/boards.py" MD_YM3438 MD_NO_AUDIO_FILTER MD_NO_AUDIO_RESAMPLER
+if AUDIO_RESAMPLER=invalid ./build.sh --version invalid >build.log 2>&1; then exit 1; fi
+grep -q 'AUDIO_RESAMPLER must be 0 or 1' build.log
 if AUDIO_FILTER=invalid ./build.sh --version invalid >build.log 2>&1; then exit 1; fi
 grep -q 'AUDIO_FILTER must be 0 or 1' build.log
 if YM_DAC=invalid ./build.sh --version invalid >build.log 2>&1; then exit 1; fi

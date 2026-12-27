@@ -19,7 +19,8 @@ make firmware
 make bit                     # IcePi Zero
 make bit BOARD=icepi-xl      # IcePi Zero XL
 make bit YM_DAC=3438         # Use the linear FM DAC on IcePi Zero
-make bit AUDIO_FILTER=0      # Bypass the DC blocker and low-pass filter
+make bit AUDIO_FILTER=0      # Bypass the DC blocker and 5/16 low-pass filter
+make bit AUDIO_RESAMPLER=0   # Sample the latest PCM pair directly at 48 kHz
 ```
 
 Both boards default to the YM2612 ladder DAC (`YM_DAC=2612`). Select
@@ -27,10 +28,10 @@ Both boards default to the YM2612 ladder DAC (`YM_DAC=2612`). Select
 at synthesis. Use `YM_DAC=3438 ./build.sh` to build both boards that way.
 The FM status port setting is independent of the DAC.
 
-Both boards filter the stereo FM and PSG mix by default (`AUDIO_FILTER=1`).
-Set `AUDIO_FILTER=0` to omit both filters at synthesis. Combine the two
-options with `make bit YM_DAC=3438 AUDIO_FILTER=0` for the original
-unfiltered linear path.
+Both boards enable the mix filters (`AUDIO_FILTER=1`) and the 32× HDMI
+resampler (`AUDIO_RESAMPLER=1`) by default. The options are independent.
+Use `make bit YM_DAC=3438 AUDIO_FILTER=0 AUDIO_RESAMPLER=0` for the
+original unfiltered linear path.
 
 To package both boards, run `./build.sh` from the repository root.
 It builds both bitstreams and copies them into `dist/` as

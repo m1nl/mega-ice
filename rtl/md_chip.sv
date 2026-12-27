@@ -202,23 +202,24 @@ module md_chip #(
     assign audio_l = linear_l;
     assign audio_r = linear_r;
   end else begin : ladder_dac
-    // The YM2612 drives one slot per channel instead of three. Compensate
-    // before mixing in PSG, preserving the signed idle codes and +256 peak.
-    wire signed [10:0] gain_l  /* synthesis syn_multstyle="block_mult" */;
-    wire signed [10:0] gain_r  /* synthesis syn_multstyle="block_mult" */;
-    assign gain_l = ladder_l * 11'sd3;
-    assign gain_r = ladder_r * 11'sd3;
+    // One active slot per channel. Scale the nominal 3 * 64 gain by
+    // 7/8 to raise PSG relative to FM by 1.16 dB. The ladder spans
+    // -256..+256, so 14 signed bits hold the product before the shift.
+    wire signed [13:0] gain_l  /* synthesis syn_multstyle="block_mult" */;
+    wire signed [13:0] gain_r  /* synthesis syn_multstyle="block_mult" */;
+    assign gain_l = ladder_l * 14'sd21;
+    assign gain_r = ladder_r * 14'sd21;
 
     // Pipeline the DSP outputs before mixing and keep PSG aligned with FM.
-    reg signed [10:0] gain_l_d = 0, gain_r_d = 0;
+    reg signed [13:0] gain_l_d = 0, gain_r_d = 0;
     reg [15:0] psg_d = 0;
     always @(posedge clk) begin
       gain_l_d <= gain_l;
       gain_r_d <= gain_r;
       psg_d    <= psg;
     end
-    assign audio_l = {gain_l_d[10], gain_l_d, 6'b0} + {2'b0, psg_d};
-    assign audio_r = {gain_r_d[10], gain_r_d, 6'b0} + {2'b0, psg_d};
+    assign audio_l = {gain_l_d[13], gain_l_d, 3'b0} + {2'b0, psg_d};
+    assign audio_r = {gain_r_d[13], gain_r_d, 3'b0} + {2'b0, psg_d};
   end
   md_board board (
       .MCLK2               (clk),

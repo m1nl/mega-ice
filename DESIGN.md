@@ -126,12 +126,13 @@ commit `04de420`. All three data lanes and the forwarded clock delay
 each pair by one additional 375.825 MHz cycle before the output registers.
 
 The FM core multiplexes its output over 24 slots of 84 clocks each.
-The default YM2612 DAC drives one slot per channel. Each signed ladder
-output is multiplied by three before adding PSG to match the nominal
-level of the three active slots in YM3438 mode. The two multipliers
-target ECP5 DSP blocks. The mixer registers both products and the PSG
-sample on the same `fclk` edge, adding one clock of latency to the YM2612
-path. The YM2612 mix uses 18 bits and a 29-bit accumulator.
+The default YM2612 DAC drives one slot per channel. The mixer multiplies
+each signed ladder output by 21 and shifts it left by three before adding
+PSG. This scales the nominal three-slot gain of 192 by 7/8, raising PSG
+relative to FM by 1.16 dB to approximate the Model 1 VA3 balance.
+The two multipliers target ECP5 DSP blocks. The mixer registers both
+products and the PSG sample on the same `fclk` edge, adding one clock of
+latency to the YM2612 path. The YM2612 mix uses 18 bits and a 29-bit accumulator.
 `YM_DAC=3438` defines `MD_YM3438` and selects the original 16-bit linear
 mix and 27-bit accumulator. Synthesis discards the unused DAC path.
 
@@ -154,12 +155,29 @@ Two distributed RAMs hold 48 bits of DC history and 32 bits of low-pass
 history. Flip-flops hold the remaining 48 bits for feedback and saturation.
 The first scan and any scan interrupted by a stop clear the histories
 and produce silence. The stereo pair becomes available 66 clocks after
-the scan boundary. HDMI samples the latest complete pair at 48 kHz.
+the scan boundary.
 
-Filtering defaults to on (`AUDIO_FILTER=1`) for either DAC.
-`AUDIO_FILTER=0` defines `MD_NO_AUDIO_FILTER`, omits both filters and
-their history RAM, and saturates each scan directly to signed 16-bit PCM
-at the scan boundary.
+After the stereo pair crosses into `hclk`, `md_resample` filters the held
+PCM at 32 times the HDMI sample rate (1.536 MHz). Each transition of
+bit 19 of the HDMI phase accumulator starts one update. The three
+24-bit states use the previous values of all three on the right.
+
+```
+a += (pcm << 2) - (a >>> 4)
+b += (a >>> 4) - (c >>> 4) - (b >>> 4)
+c += (b >>> 4) + (b >>> 5)
+```
+
+Each update takes 24 clocks per channel, left first. The NCO step of
+10,714 leaves 48 or 49 clocks between updates. The last bit of the right
+channel can coincide with capture of the next pair. Once every 32
+updates the filter prepares `saturate16(c >>> 6)` from the previous state
+for the next rising edge of the 48 kHz HDMI audio clock.
+
+Both stages default to on for either DAC and can be disabled independently.
+`AUDIO_FILTER=0` defines `MD_NO_AUDIO_FILTER` and omits the DC blocker and
+5/16 low-pass filter. `AUDIO_RESAMPLER=0` defines `MD_NO_AUDIO_RESAMPLER`
+and omits the 32× filter so HDMI samples the latest stereo pair directly.
 
 The first VDP frame after loading a game can restart the HDMI raster
 inside a packet. The packet assembler clears its five-bit counter outside
@@ -390,7 +408,7 @@ Individual Make targets can be run separately.
 | `vram-ebr` | Same VRAM checks with Diamond's ECP5 primitive models |
 | `vram-modes` | Live H32/H40 switches, row copy timing and data on both VRAM ports |
 | `fm` | Compares 125,000 clocks of original and optimized FM traces and tests all four ports in both status modes |
-| `audio` | Both DAC mixes with filtering enabled and disabled, serial filter against a full-word model, clipping, restart, DC rejection and stereo output timing |
+| `audio` | Both DAC mixes with all filter and resampler settings, serial arithmetic against full-word models, clipping, restart, DC rejection and stereo output timing |
 | `chip` | VDP dividers, reset, CPU enables, 68000 reads and writes, 1,024-word ROM and work RAM DMA, all seven mirror sizes, SSF2 banked fetch and DMA, Z80 handoff and execution |
 | `dma` | Optional sweep of both DMA sources, H32 and H40, and all eight SDRAM phase offsets. Checks the FIFO and final VRAM contents |
 | `rom-dma` | Optional local ROM run with VDP DMA checks at the FIFO. Supply a raw, even-length image up to 8 MiB |

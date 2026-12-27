@@ -2,7 +2,9 @@
 // Icarus -i leaves the rest of the console and the HDMI encoder out of this test.
 module audio_tb;
   top dut ();
-  reg clk = 0;
+  reg        clk = 0;
+  reg [31:0] direct = 0;
+  reg        differs = 0;
   reg [8:0] linear_l, linear_r;
   reg signed [9:0] ladder_l, ladder_r;
   reg [15:0] psg;
@@ -22,6 +24,7 @@ module audio_tb;
 
   initial begin
     force dut.fclk = clk;
+    force dut.hclk = clk;
     force dut.running = 1'b1;
     force dut.chip.board.MOL = linear_l;
     force dut.chip.board.MOR = linear_r;
@@ -45,13 +48,15 @@ module audio_tb;
 `else
         if ($bits(dut.left) != 18 || dut.left !== prev_mix_l || dut.right !== prev_mix_r)
           $fatal(1, "YM2612 mix mismatch at %0d", i);
-        prev_mix_l = dut.chip.board.A_L_2612;
-        prev_mix_r = dut.chip.board.A_R_2612;
+        prev_mix_l = 168 * ladder_l + $signed({1'b0, psg});
+        prev_mix_r = 168 * ladder_r + $signed({1'b0, psg});
 `endif
         sum_l = sum_l + $signed(dut.left);
         sum_r = sum_r + $signed(dut.right);
-        clk   = 1;
+        if (dut.video.audio_nco_phase[23:14] == 10'b1000000000) direct = dut.video.pcm_hclk;
+        clk = 1;
         #1 clk = 0;
+        if ({dut.video.samples[0], dut.video.samples[1]} !== direct) differs = 1;
 `ifdef MD_NO_AUDIO_FILTER
         if (dut.video.pcm_toggle !== (last_toggle ^ (i == 0))) $fatal(1, "wrong bypass toggle timing");
         last_toggle = dut.video.pcm_toggle;
@@ -70,7 +75,12 @@ module audio_tb;
       expected_l = sum_l >>> 10;
       expected_r = sum_r >>> 10;
     end
-    $display("%0d-bit stereo DAC mix and PCM scans passed", $bits(dut.left));
+`ifdef MD_NO_AUDIO_RESAMPLER
+    if (differs || direct == 0) $fatal(1, "HDMI bypass did not follow the latest PCM pair");
+`else
+    if (!differs) $fatal(1, "HDMI resampler unexpectedly bypassed");
+`endif
+    $display("%0d-bit stereo DAC mix, PCM scans and HDMI sample selection passed", $bits(dut.left));
     $finish;
   end
 endmodule

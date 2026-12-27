@@ -13,7 +13,8 @@ help:
 	@echo "make firmware | prepare | map | route | bit | report | timing | test | dma | vram-ebr | vram-modes"
 	@echo "Select BOARD=icepi-zero (25F, default) or BOARD=icepi-xl (45F)."
 	@echo "Select YM_DAC=2612 (default) or YM_DAC=3438."
-	@echo "Select AUDIO_FILTER=1 (default) or AUDIO_FILTER=0 to bypass both filters."
+	@echo "Select AUDIO_FILTER=1 (default) or AUDIO_FILTER=0 to bypass the DC blocker and low-pass filter."
+	@echo "Select AUDIO_RESAMPLER=1 (default) or AUDIO_RESAMPLER=0 to bypass the HDMI resampler."
 	@echo "Build both bitstreams with make icepi-zero icepi-xl"
 
 .PHONY: test boot stream report timing memory vram vram-ebr vram-modes fm chip dma rom-dma video firmware loader regfile pads map bit
@@ -26,11 +27,16 @@ audio:
 	CCACHE_DIR="$(CURDIR)/build/ccache" verilator --binary --timing -Wno-WIDTHEXPAND \
 	    --Mdir build/audio-sim -j 4 --top-module audio_filter_tb test/audio_filter_tb.sv rtl/md_audio.sv
 	build/audio-sim/Vaudio_filter_tb
-	@set -e; for dac in '' -DMD_YM3438; do for filter in '' -DMD_NO_AUDIO_FILTER; do \
-	    iverilog -g2012 -i $$dac $$filter -s audio_tb -o build/audio_tb rtl/{top,md_chip,md_audio,md_video}.sv \
-	        Nuked-MD-FPGA/{md_board,fc1004,ym3438,ym7101,ym_lib}.v test/audio_tb.sv; \
-	    vvp build/audio_tb; \
-	done; done
+	@set -e; for dac in '' -DMD_YM3438; do \
+	    for filter in '' -DMD_NO_AUDIO_FILTER; do \
+	        for resampler in '' -DMD_NO_AUDIO_RESAMPLER; do \
+	            iverilog -g2012 -i $$dac $$filter $$resampler -s audio_tb -o build/audio_tb \
+	                rtl/{top,md_chip,md_audio,md_video}.sv \
+	                Nuked-MD-FPGA/{md_board,fc1004,ym3438,ym7101,ym_lib}.v test/audio_tb.sv; \
+	            vvp build/audio_tb; \
+	        done; \
+	    done; \
+	done
 
 check-boards: check-fx68k
 	bash test/build_dist.sh

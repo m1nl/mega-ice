@@ -145,22 +145,26 @@ module md_video #(
   );
 
   // Each completed scan toggles a flag. The stereo word stays stable
-  // while the flag crosses into hclk. The 48 kHz NCO samples the latest pair.
+  // while the flag crosses into hclk. Resample the held pair before HDMI.
   reg  [ 2:0] sync_pcm = 0;
   reg  [31:0] pcm_hclk = 0;
   reg  [23:0] audio_nco_phase = 0;
   wire        clk_audio = audio_nco_phase[23]  /* synthesis syn_keep=1 */;
-  reg  [15:0] samples                                                     [1:0];
+  wire [15:0] samples                                                     [1:0];
   assign audio_ce = sync_pcm[2] ^ sync_pcm[1];
   always @(posedge hclk) begin
     sync_pcm <= {sync_pcm[1:0], pcm_toggle};
     if (audio_ce) pcm_hclk <= pcm;
     audio_nco_phase <= audio_nco_phase + 24'd10714;
-    if (audio_nco_phase[23:14] == 10'b1000000000) begin
-      samples[0] <= pcm_hclk[31:16];
-      samples[1] <= pcm_hclk[15:0];
-    end
   end
+
+  md_resample resample (
+      .hclk    (hclk),
+      .phase   (audio_nco_phase),
+      .pcm_hclk(pcm_hclk),
+      .samples ({samples[0], samples[1]})
+  );
+
   hdmi #(
       .VIDEO_ID_CODE(4),
       .VIDEO_REFRESH_RATE(60.0),

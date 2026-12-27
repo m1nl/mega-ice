@@ -83,14 +83,15 @@ def main():
     ym_dac = os.environ.get("YM_DAC", "2612")
     if ym_dac not in ("2612", "3438"):
         parser.error("YM_DAC must be 2612 or 3438")
-    audio_filter = os.environ.get("AUDIO_FILTER", "1")
-    if audio_filter not in ("0", "1"):
-        parser.error("AUDIO_FILTER must be 0 or 1")
     directives = []
     if ym_dac == "3438":
         directives.append("MD_YM3438")
-    if audio_filter == "0":
-        directives.append("MD_NO_AUDIO_FILTER")
+    for option in ("AUDIO_FILTER", "AUDIO_RESAMPLER"):
+        value = os.environ.get(option, "1")
+        if value not in ("0", "1"):
+            parser.error(f"{option} must be 0 or 1")
+        if value == "0":
+            directives.append(f"MD_NO_{option}")
     config = ROOT / "boards" / board
     out = ROOT / "build" / (board + os.environ.get("MD_SUFFIX", ""))
     impl = out / "impl"
@@ -111,7 +112,8 @@ def main():
         (out / f"md.{ext}").write_text("".join(path.read_text() for path in files))
     project(out, DEVICES[board], directives)
     print(f"FM DAC: YM{ym_dac}")
-    print(f"Audio filter: {'on' if audio_filter == '1' else 'off'}")
+    print(f"Audio filter: {'off' if 'MD_NO_AUDIO_FILTER' in directives else 'on'}")
+    print(f"Audio resampler: {'off' if 'MD_NO_AUDIO_RESAMPLER' in directives else 'on'}")
     print(out / "md.ldf")
 
 

@@ -24,6 +24,52 @@ module audio_filter_tb;
     end
   endtask
 
+  // Check the 32x HDMI resampler independently of the scan filter.
+  reg         hclk = 0;
+  reg  [23:0] phase = 0;
+  reg  [31:0] pair_in = 0;
+  wire [31:0] pair_out;
+  md_resample resample (
+      .hclk    (hclk),
+      .phase   (phase),
+      .pcm_hclk(pair_in),
+      .samples (pair_out)
+  );
+
+  task automatic update(input integer x, inout integer a, inout integer b, inout integer c, output reg [15:0] y);
+    integer prev_c;
+    begin
+      prev_c = c;
+      y      = c > 2097151 ? 16'h7fff : c < -2097152 ? 16'h8000 : c[21:6];
+      c      = c + (b >>> 4) + (b >>> 5);
+      b      = b + (a >>> 4) - (prev_c >>> 4) - (b >>> 4);
+      a      = a + 4 * x - (a >>> 4);
+    end
+  endtask
+
+  initial begin : check_resample
+    automatic integer al = 0, bl = 0, cl = 0, ar = 0, br = 0, cr = 0;
+    automatic reg [31:0] pending = 0, current;
+    // The packet picker reads the pair prepared at the preceding rising
+    // audio edge. Change inputs during both halves of serial processing.
+    for (integer k = 0; k < 230000; k = k + 1) begin
+      if (k % 1411 == 0) pair_in = k < 5000 ? 32'h7fff8000 : k < 180000 ? $urandom : 0;
+      if (k != 0 && phase[18:0] < 10714) begin
+        update($signed(pair_in[31:16]), al, bl, cl, current[31:16]);
+        update($signed(pair_in[15:0]), ar, br, cr, current[15:0]);
+        if (phase[23:19] == 16) begin
+          if (pair_out !== pending) $fatal(1, "hclk %0d: expected %h got %h", k, pending, pair_out);
+          if (k >= 220000 && pair_out !== 0) $fatal(1, "residual resampler output %h", pair_out);
+          pending = current;
+        end
+      end
+      #1 hclk = 1;
+      #1 hclk = 0;
+      phase = phase + 24'd10714;
+    end
+    $display("Stereo resampler matched full-word model");
+  end
+
   integer i, n, dl = 0, dr = 0, ll = 0, lr = 0;
   reg [31:0] expected = 0;
   reg        last_toggle = 0;
