@@ -1,6 +1,7 @@
 """Check the two generated Diamond projects without running synthesis."""
 
 from pathlib import Path
+import sys
 import xml.etree.ElementTree as ET
 
 
@@ -8,9 +9,12 @@ def check_project(board, device):
     out = Path("build", board + "-test").resolve()
     project = ET.parse(out / "md.ldf")
     assert project.getroot().get("device") == device, board
+    options = project.find("Implementation/Options")
+    assert options.get("VERILOG_DIRECTIVES", "").split() == sys.argv[1:], board
     strategy = out / project.find("Strategy").attrib["file"]
     assert strategy.read_bytes() == Path("boards", board, "md.sty").read_bytes(), board
     sources = [Path(src.attrib["name"]) for src in project.findall("Implementation/Source")]
+    assert Path("rtl/md_audio.sv").resolve() in [p.resolve() for p in sources], board
     for ext in (".sdc", ".lpf"):
         assert [p for p in sources if p.suffix == ext] == [out / ("md" + ext)], board
     return out

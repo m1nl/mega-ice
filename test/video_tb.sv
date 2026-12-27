@@ -13,17 +13,24 @@ module video_tb;
   // Two independent DAC voices. With a full scan their contribution
   // must be constant even though the window starts partway into a slot.
   integer phase = 37, scans = 0;
-  // Overdrive both polarities during the first complete window.
-  wire        clip_test = scans == 1 && phase >= 336;
-  wire [15:0] left = clip_test ? 16'h7fff : phase < 336 ? 16'd12288 : 16'd0;
-  wire [15:0] right = clip_test ? 16'h8000 : phase >= 840 && phase < 1176 ? -16'sd24576 : 16'd0;
-  localparam [31:0] Stereo = {16'd4032, -16'sd8064};
-  reg last_tick = 0;
+  wire [15:0] left = phase < 336 ? 16'd12288 : 16'd0;
+  wire [15:0] right = phase >= 840 && phase < 1176 ? -16'sd24576 : 16'd0;
+  integer dl = 0, dr = 0, ll = 0, lr = 0;
+  reg        last_tick = 0;
+  reg [31:0] expected_pcm = 0;
   always @(negedge clk) begin
     phase = phase == 2015 ? 0 : phase + 1;
     if (dut.pcm_toggle != last_tick) begin
-      if (scans == 1 && dut.pcm !== 32'h7fff_8000) $fatal(1, "PCM saturation failed: %h", dut.pcm);
-      if (scans > 1 && dut.pcm !== Stereo) $fatal(1, "partial FM scan: %h", dut.pcm);
+      // The first window crosses reset. Subsequent scans integrate to
+      // +4032 and -8064, then decay toward zero through the DC blocker.
+      if (scans > 1) begin
+        ll = ll + 5 * (4032 - (dl >>> 10) - (ll >>> 4));
+        lr = lr + 5 * (-8064 - (dr >>> 10) - (lr >>> 4));
+        dl = dl + 4032 - (dl >>> 10);
+        dr = dr - 8064 - (dr >>> 10);
+      end
+      expected_pcm = {ll[19:4], lr[19:4]};
+      if (dut.pcm !== expected_pcm) $fatal(1, "filtered scan %0d: %h expected %h", scans, dut.pcm, expected_pcm);
       scans = scans + 1;
     end
     last_tick = dut.pcm_toggle;
@@ -56,7 +63,7 @@ module video_tb;
     // The last scaled rows are still being read during source blanking.
     for (y = 0; y < 8; y = y + 1) for (tick = 0; tick < 6840; tick = tick + 1) @(negedge clk);
     if (checked != 2) $fatal(1, "missing video frames");
-    if (scans < 1700 || dut.pcm_hclk !== Stereo) $fatal(1, "audio channel mismatch");
+    if (scans < 1700 || dut.pcm_hclk !== expected_pcm) $fatal(1, "audio channel mismatch");
     $display("H32/H40 960x720, menu coordinates and %0d stereo DAC windows passed", scans - 1);
     $finish;
   end

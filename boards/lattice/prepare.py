@@ -35,7 +35,7 @@ def sources(out):
     for name in ("fc1004", "ym6045", "ym6046", "tmss", "md_board"):
         yield MD / (name + ".v")
     for name in ("vram", "md_chip", "md_pll", "rst_sync", "md_host", "md_sdram",
-                 "md_video", "top"):
+                 "md_audio", "md_video", "top"):
         yield RTL / (name + ".sv")
     for name in ("usb_hid_host.sv", "ukp.sv", "hid.sv", "usb_hid_host_rom.v"):
         yield USB / "rtl" / name
@@ -51,13 +51,15 @@ def sources(out):
     yield out / "md.lpf"
 
 
-def project(out, device):
+def project(out, device, directives):
     prj = ET.Element("BaliProject", version="3.2", title="md",
                      device=device, default_implementation="impl")
     ET.SubElement(prj, "Options")
     impl = ET.SubElement(prj, "Implementation", title="impl", dir="impl",
                          description="", synthesis="synplify", default_strategy="Strategy1")
-    ET.SubElement(impl, "Options", VerilogStandard="System Verilog", top="top")
+    options = ET.SubElement(impl, "Options", VerilogStandard="System Verilog", top="top")
+    if directives:
+        options.set("VERILOG_DIRECTIVES", " ".join(directives))
     types = {
         ".sdc": ("Synplify Design Constraints File", "SDC"),
         ".lpf": ("Logic Preference", "LPF"),
@@ -78,6 +80,17 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("board", choices=DEVICES)
     board = parser.parse_args().board
+    ym_dac = os.environ.get("YM_DAC", "2612")
+    if ym_dac not in ("2612", "3438"):
+        parser.error("YM_DAC must be 2612 or 3438")
+    audio_filter = os.environ.get("AUDIO_FILTER", "1")
+    if audio_filter not in ("0", "1"):
+        parser.error("AUDIO_FILTER must be 0 or 1")
+    directives = []
+    if ym_dac == "3438":
+        directives.append("MD_YM3438")
+    if audio_filter == "0":
+        directives.append("MD_NO_AUDIO_FILTER")
     config = ROOT / "boards" / board
     out = ROOT / "build" / (board + os.environ.get("MD_SUFFIX", ""))
     impl = out / "impl"
@@ -96,7 +109,9 @@ def main():
         if ext == "lpf" and board == "icepi-zero":
             files.append(config / "hdmi-25f.lpf")
         (out / f"md.{ext}").write_text("".join(path.read_text() for path in files))
-    project(out, DEVICES[board])
+    project(out, DEVICES[board], directives)
+    print(f"FM DAC: YM{ym_dac}")
+    print(f"Audio filter: {'on' if audio_filter == '1' else 'off'}")
     print(out / "md.ldf")
 
 

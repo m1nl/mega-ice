@@ -2,20 +2,24 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Developed with AI assistance from OpenAI Codex.
 
-module md_video (
-    input  wire        clk,
-    input  wire        hclk,
-    input  wire        hclk5,
-    input  wire        reset,
-    input  wire        running,
-    input  wire        pixel,
-    input  wire [23:0] rgb,
-    input  wire        hsync,
-    input  wire        vsync,
-    input  wire        de,
-    input  wire        h40,
-    input  wire [15:0] left,
-    input  wire [15:0] right,
+module md_video #(
+    parameter integer AUDIO_BITS = 16
+) (
+    input wire        clk,
+    input wire        hclk,
+    input wire        hclk5,
+    input wire        reset,
+    input wire        running,
+    input wire        pixel,
+    input wire [23:0] rgb,
+    input wire        hsync,
+    input wire        vsync,
+    input wire        de,
+    input wire        h40,
+
+    input wire [AUDIO_BITS-1:0] left,
+    input wire [AUDIO_BITS-1:0] right,
+
     output wire        audio_ce,
     input  wire        overlay,
     output wire [ 7:0] osd_x,
@@ -127,31 +131,18 @@ module md_video (
   // ---------------------------------------------------------------------------
   // Stereo DAC integration and sample transfer
   // ---------------------------------------------------------------------------
-  // One complete YM3438 scan is 24 slots of 84 clocks. Partial scans
-  // modulate the channel weights as the window moves across the DAC.
-  // Divide by 1024 for +6 dB over the original /2048. Clamp the
-  // 17-bit result when its top two bits disagree.
-  function automatic [15:0] pcm_sample(input signed [26:0] acc);
-    pcm_sample = (acc[26] != acc[25]) ? (acc[26] ? 16'h8000 : 16'h7fff) : acc[25:10];
-  endfunction
-
-  reg [10:0] dac_scan_count = 2015;
-  reg signed [26:0] acc_l = 0, acc_r = 0;
-  reg [31:0] pcm = 0;
-  reg        pcm_toggle = 0;
-  always @(posedge clk) begin
-    if (dac_scan_count == 2015) begin
-      dac_scan_count <= 0;
-      pcm            <= running ? {pcm_sample(acc_l), pcm_sample(acc_r)} : 0;
-      acc_l          <= $signed(left);
-      acc_r          <= $signed(right);
-      pcm_toggle     <= ~pcm_toggle;
-    end else begin
-      dac_scan_count <= dac_scan_count + 1'b1;
-      acc_l          <= acc_l + $signed(left);
-      acc_r          <= acc_r + $signed(right);
-    end
-  end
+  wire [31:0] pcm;
+  wire        pcm_toggle;
+  md_audio #(
+      .AUDIO_BITS(AUDIO_BITS)
+  ) audio (
+      .clk       (clk),
+      .running   (running),
+      .left      (left),
+      .right     (right),
+      .pcm       (pcm),
+      .pcm_toggle(pcm_toggle)
+  );
 
   // Each completed scan toggles a flag. The stereo word stays stable
   // while the flag crosses into hclk. The 48 kHz NCO samples the latest pair.

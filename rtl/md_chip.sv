@@ -4,7 +4,10 @@
 
 // ROM and work RAM share the console bus. Requests stay stable through done.
 // req_addr[21] selects WRAM. Only the SDRAM address uses the SSF2 bank map.
-module md_chip (
+module md_chip #(
+    parameter bit YM3438 = 0,
+    localparam integer AUDIO_BITS = YM3438 ? 16 : 18
+) (
     input  wire        clk,
     input  wire        reset,
     input  wire        fm_port0,
@@ -25,8 +28,9 @@ module md_chip (
     output wire        active_v,
     output wire        h40,
     output wire        pixel,
-    output wire [15:0] audio_l,
-    output wire [15:0] audio_r
+
+    output wire [AUDIO_BITS-1:0] audio_l,
+    output wire [AUDIO_BITS-1:0] audio_r
 );
   // ---------------------------------------------------------------------------
   // Chipset reset and Z80 RAM initialization
@@ -192,6 +196,21 @@ module md_chip (
         .port_out   (pad_in[p])
     );
   end
+  wire [15:0] linear_l, linear_r, psg;
+  wire signed [9:0] ladder_l, ladder_r;
+  if (YM3438) begin : linear_dac
+    assign audio_l = linear_l;
+    assign audio_r = linear_r;
+  end else begin : ladder_dac
+    // The YM2612 drives one slot per channel instead of three. Compensate
+    // before mixing in PSG, preserving the signed idle codes and +256 peak.
+    wire signed [10:0] gain_l  /* synthesis syn_multstyle="block_mult" */;
+    wire signed [10:0] gain_r  /* synthesis syn_multstyle="block_mult" */;
+    assign gain_l  = ladder_l * 11'sd3;
+    assign gain_r  = ladder_r * 11'sd3;
+    assign audio_l = {gain_l[10], gain_l, 6'b0} + {2'b0, psg};
+    assign audio_r = {gain_r[10], gain_r, 6'b0} + {2'b0, psg};
+  end
   md_board board (
       .MCLK2               (clk),
       .ext_reset           (chip_reset),
@@ -245,8 +264,11 @@ module md_chip (
       .ym2612_status_enable(fm_port0),
       .dma_68k_req         (1'b0),
       .dma_z80_req         (1'b0),
-      .A_L                 (audio_l),
-      .A_R                 (audio_r)
+      .A_L                 (linear_l),
+      .A_R                 (linear_r),
+      .MOL_2612            (ladder_l),
+      .MOR_2612            (ladder_r),
+      .PSG                 (psg)
   );
 endmodule
 // @formatter: verible

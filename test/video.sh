@@ -14,7 +14,7 @@ sed -e 's/CYCLE_TIME_STAMP_COUNTER_IDEAL = .*/CYCLE_TIME_STAMP_COUNTER_IDEAL = 7
     rtl/hdmi/audio_clock_regeneration_packet.sv > "$d/audio_clock.sv"
 for top in hdmi_reload_tb video_tb; do
     verilator --binary --timing -Wno-fatal -Wno-WIDTHEXPAND -Wno-WIDTHTRUNC -Wno-PINMISSING -Wno-TIMESCALEMOD \
-        --Mdir "$d/sim" -j 4 --top-module "$top" "test/$top.sv" rtl/md_video.sv \
+        --Mdir "$d/sim" -j 4 --top-module "$top" "test/$top.sv" rtl/md_audio.sv rtl/md_video.sv \
         "$d/audio_clock.sv" rtl/hdmi/{hdmi,packet_assembler,packet_picker,serializer}.sv \
         rtl/hdmi/{audio_info*,audio_sample*,auxiliary*,source*,tmds*}.sv
     "$d/sim/V$top"

@@ -121,12 +121,40 @@ The TMDS serializer uses the extra register stage from Minimig FleaOhm
 commit `04de420`. All three data lanes and the forwarded clock delay
 each pair by one additional 375.825 MHz cycle before the output registers.
 
-The YM3438 multiplexes its output over 24 slots of 84 clocks each.
-The mixer accumulates the combined stereo FM and PSG signals over
-2,016 clocks and divides by 1,024, giving a gain of 63/32 relative
-to the scan average. Each channel saturates at the signed 16-bit
-limits to prevent wraparound.
-The HDMI audio path samples the latest complete scan at 48 kHz.
+The FM core multiplexes its output over 24 slots of 84 clocks each.
+The default YM2612 DAC drives one slot per channel. Each signed ladder
+output is multiplied by three before adding PSG to match the nominal
+level of the three active slots in YM3438 mode. The two multipliers
+target ECP5 DSP blocks. The YM2612 mix uses 18 bits and a 29-bit accumulator.
+`YM_DAC=3438` defines `MD_YM3438` and selects the original 16-bit linear
+mix and 27-bit accumulator. Synthesis discards the unused DAC path.
+
+`md_audio` accumulates the mixed FM and PSG signals over 2,016 clocks
+and divides by 1,024, giving a gain of 63/32 relative to the scan average.
+Each channel retains 19 bits in YM2612 mode or 17 bits in YM3438 mode
+until filtering. At the 53.26 kHz scan rate, the DC blocker has a corner
+near 8.3 Hz and the 5/16 low-pass has a corner near 3.21 kHz.
+Each channel uses two signed 32-bit accumulators, updated in this order.
+
+```
+ac = sample - (dc >>> 10)
+dc = dc + ac
+lp = lp + 5 * (ac - (lp >>> 4))
+pcm = saturate16(lp >>> 4)
+```
+
+Both channels share bit-serial arithmetic, taking 32 clocks each.
+Two distributed RAMs hold 48 bits of DC history and 32 bits of low-pass
+history. Flip-flops hold the remaining 48 bits for feedback and saturation.
+The first scan and any scan interrupted by a stop clear the histories
+and produce silence. The stereo pair becomes available 66 clocks after
+the scan boundary. HDMI samples the latest complete pair at 48 kHz.
+
+Filtering defaults to on (`AUDIO_FILTER=1`) for either DAC.
+`AUDIO_FILTER=0` defines `MD_NO_AUDIO_FILTER`, omits both filters and
+their history RAM, and saturates each scan directly to signed 16-bit PCM
+at the scan boundary.
+
 The first VDP frame after loading a game can restart the HDMI raster
 inside a packet. The packet assembler clears its five-bit counter outside
 each data island, as in Minimig commit `2485a51`. Without that clear,
@@ -312,6 +340,7 @@ Individual Make targets can be run separately.
 | `vram-ebr` | Same VRAM checks with Diamond's ECP5 primitive models |
 | `vram-modes` | Live H32/H40 switches, row copy timing and data on both VRAM ports |
 | `fm` | Compares 125,000 clocks of original and optimized FM traces and tests all four ports in both status modes |
+| `audio` | Both DAC mixes with filtering enabled and disabled, serial filter against a full-word model, clipping, restart, DC rejection and stereo output timing |
 | `chip` | VDP dividers, reset, CPU enables, 68000 reads and writes, 1,024-word ROM and work RAM DMA, all seven mirror sizes, SSF2 banked fetch and DMA, Z80 handoff and execution |
 | `dma` | Optional sweep of both DMA sources, H32 and H40, and all eight SDRAM phase offsets. Checks the FIFO and final VRAM contents |
 | `rom-dma` | Optional local ROM run with VDP DMA checks at the FIFO. Supply a raw, even-length image up to 8 MiB |

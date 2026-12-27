@@ -323,8 +323,16 @@ module top (
   // ---------------------------------------------------------------------------
   wire [23:0] rgb;
   wire hs, vs, de, h40, pixel;
-  wire [15:0] left, right;
-  md_chip chip (
+`ifdef MD_YM3438
+  localparam bit YM3438 = 1;
+`else
+  localparam bit YM3438 = 0;
+`endif
+  localparam integer AUDIO_BITS = YM3438 ? 16 : 18;
+  wire [AUDIO_BITS-1:0] left, right;
+  md_chip #(
+      .YM3438(YM3438)
+  ) chip (
       .clk     (fclk),
       .reset   (!running),
       .fm_port0(fm_port0),
@@ -347,7 +355,9 @@ module top (
       .audio_l (left),
       .audio_r (right)
   );
-  md_video video (
+  md_video #(
+      .AUDIO_BITS(AUDIO_BITS)
+  ) video (
       .clk      (fclk),
       .hclk     (hclk),
       .hclk5    (hclk5),
