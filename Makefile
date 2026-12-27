@@ -19,7 +19,7 @@ help:
 
 .PHONY: test boot stream report timing memory vram vram-ebr vram-modes fm chip dma rom-dma video firmware loader regfile pads map bit
 
-test: check-boards check-nanorom stream pads memory vram regfile loader fm chip video audio
+test: check-boards check-nanorom stream reboot pads memory vram regfile loader fm chip video audio
 
 .PHONY: audio
 audio:
@@ -40,6 +40,12 @@ audio:
 
 check-boards: check-fx68k
 	bash test/build_dist.sh
+
+.PHONY: reboot
+reboot:
+	@mkdir -p build
+	iverilog -g2012 -i -s reboot_tb -o build/reboot_tb rtl/top.sv rtl/iosys/{iosys_serv,spiflash}.v test/reboot_tb.sv
+	vvp build/reboot_tb
 
 pads:
 	@mkdir -p build

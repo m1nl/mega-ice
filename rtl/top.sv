@@ -6,6 +6,8 @@ module top (
     input  wire        sys_clk,
     input  wire        s0_n,
     input  wire        s1_n,
+    inout  wire        programn_v13,
+    inout  wire        programn_v14,
     output wire        UART_TXD,
     output wire [ 4:0] led,
     output wire        sd_clk,
@@ -40,6 +42,11 @@ module top (
   // ---------------------------------------------------------------------------
   // Board clocks and reset sequencing
   // ---------------------------------------------------------------------------
+  // LPF OPENDRAIN releases both PROGRAMN pins when the SERV request is low.
+  wire reboot_request;
+  assign programn_v13 = ~reboot_request;
+  assign programn_v14 = ~reboot_request;
+
   // PLL1 supplies USB and SERV plus the reference for PLL2.
   // PLL2 supplies the console, SDRAM and HDMI clocks.
   wire mclk, uclk, fclk, hclk, hclk5, refclk, lock1, lock2;
@@ -231,6 +238,7 @@ module top (
       .overlay_color   (osd_color),
       .joy1            (menu_buttons[11:0]),
       .joy2            (menu_buttons[23:12]),
+      .reboot_request  (reboot_request),
       .rom_loading     (loading),
       .abort_load      (abort_load),
       .fm_port0        (fm_port0),

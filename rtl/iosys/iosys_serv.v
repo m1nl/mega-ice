@@ -33,6 +33,8 @@ module iosys_serv #(
     input [11:0] joy1,              // joystick 1: (R L X A RT LT DN UP START SELECT Y B)
     input [11:0] joy2,              // joystick 2
 
+    output reg reboot_request,
+
     // ROM loading interface
     output reg abort_load,
     output reg fm_port0,
@@ -132,7 +134,9 @@ wire        spiflash_reg_byte_sel = ext_valid && (ext_addr == 8'h70);
 wire        spiflash_reg_word_sel = ext_valid && (ext_addr == 8'h74);
 wire        spiflash_reg_ctrl_sel = ext_valid && (ext_addr == 8'h78);
 
-assign ext_ready = textdisp_reg_char_sel || simpleuart_reg_div_sel ||
+wire        reboot_reg_sel = ext_valid && (ext_addr == 8'h90);
+
+assign ext_ready = reboot_reg_sel || textdisp_reg_char_sel || simpleuart_reg_div_sel ||
             romload_reg_ctrl_sel || joystick_reg_sel || time_reg_sel || cycle_reg_sel || id_reg_sel ||
             (simpleuart_reg_dat_sel && !simpleuart_reg_dat_wait) ||
             ((simplespimaster_reg_byte_sel || simplespimaster_reg_word_sel) && !simplespimaster_reg_wait) ||
@@ -243,6 +247,14 @@ assign ext_wstrb = wb_ext_we ? wb_ext_sel : 4'b0000;
 
 assign wb_ext_rdt = ext_rdata;
 assign wb_ext_ack = ext_ready;
+
+// 0x4000_0090 is write-only. Set bit 0 to hold PROGRAMN low until reconfiguration.
+always @(posedge clk) begin
+    if (!resetn)
+        reboot_request <= 1'b0;
+    else if (reboot_reg_sel && ext_wstrb[0] && ext_wdata[0])
+        reboot_request <= 1'b1;
+end
 
 // Text display at 0x4000_0000
 textdisp #(.COLOR_LOGO(COLOR_LOGO)) disp (

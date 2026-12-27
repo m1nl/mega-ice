@@ -52,6 +52,11 @@ FM status refresh. Bits 14:8 hold the seven-bit cartridge page mask.
 Each memory store completes after its final SDRAM acknowledgement.
 An abort or a commit without any cartridge writes leaves the console in reset.
 
+A SERV write with bit 0 set at `0x40000090` requests an FPGA reload from
+SPI flash. The write-only register uses the same low-byte address decode
+as the other peripherals. The request stays asserted until reset. Both
+IcePi targets use open-drain C8 (TP7 on modified v1.3) and N12 (v1.4).
+
 The loader rounds the ROM size up to a power of two with a 64 KiB minimum.
 It sends the number of 64 KiB pages minus one as the mask. Cartridge reads
 by the 68000 and VDP DMA apply the mask to byte address bits A21–A16.
