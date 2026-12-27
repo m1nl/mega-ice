@@ -99,37 +99,36 @@ module md_chip #(
   // select after the comparisons, including when both strobes are active.
   wire        launch_rom = !last_access_valid || rom_addr != req_addr  /* synthesis syn_keep=1 */;
   wire        launch_ram = !last_access_valid || wram_req_addr != req_addr  /* synthesis syn_keep=1 */;
-  wire        need_write = !prev_write || (!rom_access && launch_ram);
-  wire        read_launch = rom_access ? launch_rom : ((dma_wram_read || wram_read) && launch_ram);
-  wire        launch = read_launch || (wram_write && need_write);
-  // Prepare the address enable before the late WRAM strobes arrive.
-  wire        pending = req && !done;
-  wire        capture = !memory_reset && !pending;
-  wire        early_capture = capture && (rom_access || dma_wram_read);
-  wire        capture_addr = early_capture || (capture && (wram_read || wram_write));
+  wire        launch = (wram_write && !prev_write) || (rom_access ? launch_rom : (wram_access && launch_ram));
   always @(posedge clk) begin
-    // Across DMA gaps retain the last address for comparison.
-    if (capture_addr) req_addr <= {!rom_access, req_page, rom_access ? rom_addr[14:0] : wram_addr};
-    if (capture) begin
-      req_data <= wram_wdata;
-      req_we   <= wram_write ? wram_byte_en : 2'b0;
-    end
     if (memory_reset) begin
       last_access_valid <= 0;
       prev_write        <= 0;
       req               <= 0;
       late              <= 0;
     end else begin
+      // Leave the payload untouched while reset or a request is pending.
+      // Across DMA gaps retain the last address for comparison.
+      if (!req || done) begin
+        if (access) req_addr <= {!rom_access, req_page, rom_access ? rom_addr[14:0] : wram_addr};
+        req_data <= wram_wdata;
+        req_we   <= wram_write ? wram_byte_en : 2'b0;
+      end
       // A stalled VDP DMA repeats the same source address across
       // several short OE pulses. Reuse its word until the address
       // changes. The end of an early OE pulse is not a data deadline.
       last_access_valid <= access || (vdp_dma && last_access_valid && !prev_write);
       prev_write        <= wram_write;
-      if (done) last_read_data <= rdata;
+      if (done) begin
+        req            <= 0;
+        last_read_data <= rdata;
+      end
       // A completion can coincide with the next launch. In that case the
       // request stays asserted and the controller sees the new payload.
-      req <= pending || launch;
-      if (launch && pending) late <= 1;
+      if (launch) begin
+        if (req && !done) late <= 1;
+        else req <= 1;
+      end
     end
   end
 
@@ -234,7 +233,7 @@ module md_chip #(
       .ram_68k_wren        (wram_write),
       .ram_68k_rden        (wram_read),
       .ram_68k_o           (mem_data),
-      .memory_wait         (memory_reset || launch || pending),
+      .memory_wait         (memory_reset || launch || (req && !done)),
       .ram_z80_address     (zram_addr),
       .ram_z80_data        (zram_wdata),
       .ram_z80_wren        (zram_we),
