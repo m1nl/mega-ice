@@ -48,6 +48,8 @@ module md_sdram #(
   assign cke                        = 1;
   // Give each bidirectional pad its own registered output enable.
   // A single fabric driver has a half-cycle to reach all 16 pads.
+  reg [ 1:0] dqm_next = 0;
+  reg        drive_next = 0;
   reg [15:0] high_z = '1  /* synthesis syn_preserve=1 syn_useioff=1 */;
   reg [15:0] data;  // Keep this name. With dq_out, MAP chose IN on all 16 pads on both IcePi boards.
   for (genvar bitno = 0; bitno < 16; bitno = bitno + 1) begin : dq_pads
@@ -72,13 +74,13 @@ module md_sdram #(
   (* ASYNC_REG="TRUE" *)reg  [1:0] sync_req = 0;
   reg  [1:0] write_byte_en;
   reg game_busy = 0, host_busy = 0;
+  reg game_write, host_write;
 
   // Word address [23:22] selects an 8 MiB bank, [21:9] the row and
   // [8:0] the column. Bank 0 holds the cartridge, 1 holds SERV memory,
   // 2 holds WRAM and 3 is unused. The console can select only 0 or 2.
   wire [ 1:0] game_bank = {addr[22], 1'b0};
   wire [15:0] host_half = phase[7] ? host_data[31:16] : host_data[15:0];
-  wire [ 1:0] host_mask = phase[7] ? host_we[3:2] : host_we[1:0];
   // With the inverted SDRAM clock and CL2, capture three rising edges
   // after issuing READ. The client register takes the word one tick later.
   reg  [15:0] dq_in;
@@ -90,15 +92,33 @@ module md_sdram #(
   always @(posedge clk) begin
     sync_req   <= {sync_req[0], host_req};
     command    <= NOP;
-    high_z     <= '1;
+    // Prepare DQ drive one cycle before the game and host WRITE slots.
+    drive_next <= 0;
+    dqm_next   <= 0;
+    case (1'b1)
+      phase[3]:
+      if (game_busy && game_write) begin
+        drive_next <= 1;
+        dqm_next   <= ~write_byte_en;
+      end
+      phase[5], phase[6]:
+      if (host_busy && host_write) begin
+        drive_next <= 1;
+        dqm_next   <= phase[6] ? ~host_we[3:2] : ~host_we[1:0];
+      end
+      default: ;
+    endcase
+    high_z     <= {16{!drive_next}};
     // Both clients hold write data through CAS. Clock data and tri-state
     // unconditionally so Diamond can pack both registers in each PIO.
     // The data register is ignored outside the selected write slot.
     data       <= phase[4] ? wdata : host_half;
-    dqm        <= 0;
+    dqm        <= dqm_next;
     done       <= 0;
     init_count <= init_count - 1'b1;
     if (reset) begin
+      drive_next       <= 0;
+      dqm_next         <= 0;
       init_count       <= INIT_START;
       init_step        <= 0;
       phase            <= 8'b1;
@@ -171,6 +191,7 @@ module md_sdram #(
             refresh_age <= 0;
           end else if (req) begin
             game_busy     <= 1;
+            game_write    <= |we;
             command       <= ACT;
             write_byte_en <= we;
           end
@@ -178,7 +199,7 @@ module md_sdram #(
         phase[1]: ;
         phase[2]: begin
           if (host_busy) host_q[15:0] <= dq_in;
-          if (game_busy && !(|write_byte_en)) command <= READ;
+          if (game_busy && !game_write) command <= READ;
         end
         phase[3]: begin
           // The synchronized request still differs from ack on completion.
@@ -187,28 +208,16 @@ module md_sdram #(
             host_ack      <= ~host_ack;
             host_busy     <= 0;
           end else if (!refresh_pending && !refresh_recovery && sync_req[1] != host_ack) begin
-            host_busy <= 1;
-            command   <= ACT;
+            host_busy  <= 1;
+            host_write <= |host_we;
+            command    <= ACT;
           end
         end
-        phase[4]:
-        if (game_busy && |write_byte_en) begin
-          // Wait for the previous host read to release DQ.
-          command <= WRITE;
-          high_z  <= '0;
-          dqm     <= ~write_byte_en;
-        end
+        // Wait for the previous host read to release DQ.
+        phase[4]: if (game_busy && game_write) command <= WRITE;
         // Meet tRAS and close only the game bank.
-        phase[5]: if (game_busy && !(|write_byte_en)) command <= PRE;
-        phase[6], phase[7]:
-        if (host_busy) begin
-          command <= |host_we ? WRITE : READ;
-          // A fully masked half is still a WRITE, even when it closes the row.
-          if (|host_we) begin
-            high_z <= '0;
-            dqm    <= ~host_mask;
-          end
-        end
+        phase[5]: if (game_busy && !game_write) command <= PRE;
+        phase[6], phase[7]: if (host_busy) command <= host_write ? WRITE : READ;
         default: ;
       endcase
     end
