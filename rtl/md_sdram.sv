@@ -57,7 +57,9 @@ module md_sdram #(
   // ---------------------------------------------------------------------------
   // Slot arbitration and address mapping
   // ---------------------------------------------------------------------------
-  reg [14:0] init_count = 0;
+  localparam [15:0] INIT_START = 16'(POWERUP - 1);
+  reg [15:0] init_count = INIT_START;
+  reg [ 2:0] init_step = 0;
   reg [ 9:0] refresh_age = 0;
   reg [ 7:0] phase = 8'b1;
   // Reserve the host slot one tick in advance. A VDP read may arrive
@@ -86,17 +88,19 @@ module md_sdram #(
   // Power-up sequence and eight-phase command schedule
   // ---------------------------------------------------------------------------
   always @(posedge clk) begin
-    sync_req <= {sync_req[0], host_req};
-    command  <= NOP;
-    high_z   <= '1;
+    sync_req   <= {sync_req[0], host_req};
+    command    <= NOP;
+    high_z     <= '1;
     // Both clients hold write data through CAS. Clock data and tri-state
     // unconditionally so Diamond can pack both registers in each PIO.
     // The data register is ignored outside the selected write slot.
-    data     <= phase[4] ? wdata : host_half;
-    dqm      <= 0;
-    done     <= 0;
+    data       <= phase[4] ? wdata : host_half;
+    dqm        <= 0;
+    done       <= 0;
+    init_count <= init_count - 1'b1;
     if (reset) begin
-      init_count       <= 0;
+      init_count       <= INIT_START;
+      init_step        <= 0;
       phase            <= 8'b1;
       ready            <= 0;
       refresh_age      <= 0;
@@ -107,20 +111,28 @@ module md_sdram #(
       host_busy        <= 0;
       ba               <= 0;
     end else if (!ready) begin
-      init_count <= init_count + 1'b1;
-      case (init_count)
-        POWERUP: begin
-          command <= PRE;
-          a       <= 13'h400;
-        end
-        POWERUP + 4, POWERUP + 14: command <= REF;
-        POWERUP + 24: begin
-          command <= MODE;
-          a       <= 13'h020;
-        end
-        POWERUP + 28: ready <= 1;
-        default: ;
-      endcase
+      if (init_count[15]) begin
+        // Underflow is observed one clock after zero. Reload N-2 for an N-clock gap.
+        init_step <= init_step + 1'b1;
+        case (init_step)
+          3'd0: begin
+            command    <= PRE;
+            a          <= 13'h400;
+            init_count <= 16'd2;
+          end
+          3'd1, 3'd2: begin
+            command    <= REF;
+            init_count <= 16'd8;
+          end
+          3'd3: begin
+            command    <= MODE;
+            a          <= 13'h020;
+            init_count <= 16'd2;
+          end
+          3'd4: ready <= 1;
+          default: ;
+        endcase
+      end
     end else begin
       phase       <= {phase[6:0], phase[7]};
       refresh_age <= refresh_age + 1'b1;
@@ -135,6 +147,19 @@ module md_sdram #(
         done      <= 1;
         game_busy <= 0;
       end
+      // NOP ignores the address pins. Keep arbitration out of the address mux.
+      case (1'b1)
+        phase[0]: a <= addr[21:9];
+        phase[2]: a <= {4'b0, addr[8:0]};
+        phase[3]: a <= host_addr[21:9];
+        phase[4]: a <= {4'b0010, addr[8:0]};
+        phase[5]: a[10] <= 0;
+        // A10 (auto-precharge) and A0 are both set only on the second CAS.
+        phase[6], phase[7]: a <= {2'b00, phase[7], 1'b0, host_addr[8:1], phase[7]};
+        default: ;
+      endcase
+      ba <= phase[3] || phase[6] || phase[7] ? host_addr[23:22] : game_bank;
+
       unique case (1'b1)
         phase[0]: begin
           // Skip the host ACT on each side of the all-bank REF.
@@ -147,18 +172,13 @@ module md_sdram #(
           end else if (req) begin
             game_busy     <= 1;
             command       <= ACT;
-            ba            <= game_bank;
-            a             <= addr[21:9];
             write_byte_en <= we;
           end
         end
         phase[1]: ;
         phase[2]: begin
           if (host_busy) host_q[15:0] <= dq_in;
-          if (game_busy && !(|write_byte_en)) begin
-            command <= READ;
-            a       <= {4'b0000, addr[8:0]};
-          end
+          if (game_busy && !(|write_byte_en)) command <= READ;
         end
         phase[3]: begin
           // The synchronized request still differs from ack on completion.
@@ -169,32 +189,20 @@ module md_sdram #(
           end else if (!refresh_pending && !refresh_recovery && sync_req[1] != host_ack) begin
             host_busy <= 1;
             command   <= ACT;
-            ba        <= host_addr[23:22];
-            a         <= host_addr[21:9];
           end
         end
         phase[4]:
         if (game_busy && |write_byte_en) begin
           // Wait for the previous host read to release DQ.
           command <= WRITE;
-          ba      <= game_bank;
-          a       <= {4'b0010, addr[8:0]};
           high_z  <= '0;
           dqm     <= ~write_byte_en;
         end
-        phase[5]:
-        if (game_busy && !(|write_byte_en)) begin
-          // Meet tRAS and close only the game bank.
-          command <= PRE;
-          ba      <= game_bank;
-          a[10]   <= 1'b0;
-        end
+        // Meet tRAS and close only the game bank.
+        phase[5]: if (game_busy && !(|write_byte_en)) command <= PRE;
         phase[6], phase[7]:
         if (host_busy) begin
-          // A10 (auto-precharge) and A0 are both set only on the second CAS.
           command <= |host_we ? WRITE : READ;
-          ba      <= host_addr[23:22];
-          a       <= {2'b00, phase[7], 1'b0, host_addr[8:1], phase[7]};
           // A fully masked half is still a WRITE, even when it closes the row.
           if (|host_we) begin
             high_z <= '0;
