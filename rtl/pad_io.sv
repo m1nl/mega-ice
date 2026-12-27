@@ -70,7 +70,7 @@ reg [1:0] JCNT;
 reg pad_ce = 0;
 always @(posedge clk) pad_ce <= ~pad_ce;
 always @(posedge clk) if (pad_ce) begin
-	reg [19:0] JTMR;
+	reg [16:0] JTMR;  // Saturates at 131071, above the 81200-tick timeout.
 	reg [10:0] FLTMR;
 
 	reg THd;

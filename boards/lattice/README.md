@@ -81,8 +81,9 @@ Install openFPGALoader. Both boards use its `icepi-zero` profile.
 Choose the `icepi-zero` bitstream for 25F or `icepi-xl` for 45F.
 If you downloaded the files or ran `./build.sh`, substitute the paths
 to your `firmware.bin` and board-specific `.bit` file in the commands below.
-MegaIce and SNESTang share the same menu firmware. If a compatible
-version is already installed, skip the first command.
+Install the matching firmware and bitstream together. The Mega Drive
+loader uses a cartridge memory window at `0x00800000`. Earlier bitstreams
+map that address to firmware RAM.
 
 The first command below writes the menu firmware
 to SPI flash. The second loads the FPGA temporarily. Both expect the

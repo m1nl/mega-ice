@@ -26,27 +26,28 @@ case-insensitively. The size must be even and between 2 bytes and
 starting at file offset zero. Copier headers, interleaved SMD and Master
 System games are unsupported.
 
-The Mega Drive and SNES loaders share `ROM_READ_CHUNK` (64 KiB) and
-`reg_romload_stream` at `0x80000000`. The loader buffers the first 512
-bytes once for header inspection and sends them through the data port.
-FatFs streams all remaining complete sectors directly to the ROM port.
-Only a trailing partial sector needs the buffer again. The bottom menu
-row shows loaded and total KiB plus a 16-cell progress bar.
+During a Mega Drive load, SERV address bit 23 selects the cartridge in
+bank 0. FatFs reads directly into `0x00800000 + file offset` in chunks
+of up to 64 KiB. Firmware reads the product ID from the mapped header
+and pads the final half-word in place. The bottom menu row shows loaded
+and total KiB plus a 16-cell progress bar, updated once per chunk.
+Outside loading, accesses to `0x00800000–0x00FFFFFF` return zero on reads
+and discard writes. The console has exclusive access to bank 0.
 
 After a successful file close, SERV writes 16,384 zero words of 32 bits
 each to `0x400000–0x40FFFF` before committing the load. During loading,
-address bit 22 selects SDRAM bank 2 for the upper 4 MiB of SERV's address
-space. The loader uses only the first 64 KiB of this window. The lower
+the range `0x400000–0x7FFFFF` selects SDRAM bank 2. The loader uses
+only the first 64 KiB of this window. The lower
 4 MiB remains in bank 1 for firmware, stack and data. A failed transfer
-skips the clear. Outside loading all 8 MiB map to bank 1, so SERV and
+skips the clear. Outside loading the lower 8 MiB map to bank 1, so SERV and
 the running console use different banks. Z80 RAM still initializes to zero.
 
 SERV writes the control register at `0x40000030` on its external bus.
 Value 1 starts a load and 2 aborts it. A 32-bit store with bits 1:0
 clear commits the cartridge during loading. Bit 2 selects port-zero-only
 FM status refresh. Bits 14:8 hold the seven-bit cartridge page mask.
-The host waits for the final SDRAM write before releasing the core.
-A failed transfer keeps the console in reset.
+Each memory store completes after its final SDRAM acknowledgement.
+An abort or a commit without any cartridge writes leaves the console in reset.
 
 The loader rounds the ROM size up to a power of two with a 64 KiB minimum.
 It sends the number of 64 KiB pages minus one as the mask. Cartridge reads
@@ -164,7 +165,7 @@ stay silent across subsequent game loads.
 | SDRAM bank | Client | Contents |
 | --- | --- | --- |
 | 0 | loader while reset, console while running | Up to 8 MiB of big-endian cartridge words |
-| 1 | flash loader and SERV | 8 MiB little-endian address space, lower 4 MiB during cartridge loading |
+| 1 | flash loader and SERV | 8 MiB of firmware and data, lower 4 MiB during cartridge loading |
 | 2 | SERV during loading, console while running | 64 KiB 68000 work RAM |
 | 3 | unused | Available for expansion |
 
@@ -275,6 +276,11 @@ toggle could generate an extra SDRAM transaction. The bridge drops
 `run` at least one SERV clock before resetting SERV so that the console
 stops before the cartridge settings clear.
 
+The USB host latches each player's buttons on `uclk`. SERV and the console
+sample those levels directly on `mclk` and `fclk`. These paths are excluded
+from timing analysis. Without receive synchronizers, a sample during a
+report change can become metastable or mix old and new button states.
+
 The request logic compares the cartridge and work RAM addresses with the
 last request in parallel. The cartridge select chooses the launch decision
 and the address to store. This keeps the select out of the comparison
@@ -291,8 +297,12 @@ SERV and the flash loader use `mclk`. The bridge allows one outstanding
 16-bit transfer. The host toggles its request and the controller toggles
 its acknowledgement on completion. Both controls pass through two
 receiver registers. SERV holds address, write strobes and active data
-until ready. Flash holds each byte between strobes. The cartridge loader
-assembles a big-endian word and advances its address after acknowledgement.
+until ready. Flash holds each byte between strobes. The bridge uses the
+same byte wiring for all three banks. Within each 16-bit SDRAM word,
+the byte at the even SERV address occupies bits 15–8 and the odd byte
+occupies bits 7–0. The write enables follow the same wiring. Reads reverse
+the mapping so SERV sees little-endian data and the console reads big-endian
+words. The SERV address supplies the cartridge offset on every transfer.
 
 The earliest payload capture is two receiver periods after the first
 synchronizer sample. The LPF and SDC use a 15 ns maximum delay toward
@@ -304,8 +314,9 @@ the mailbox preferences in TRACE after changing either the bridge or the host.
 The ROM mask and FM mode go directly from SERV to the console. Both
 registers update together on commit while the console is in reset.
 Starting or aborting a load preserves the previous settings. The host
-raises `run` on a later SERV edge. Two `fclk` synchronizer stages and
-131,071 startup ticks precede console execution. The LPF and SDC false
+raises `run` on a later SERV edge. After two `fclk` synchronizer stages,
+the chipset stays in reset for 8,192 ticks while the startup counter
+clears one byte of Z80 RAM per tick. The LPF and SDC false
 paths from these eight configuration bits rely on the settings remaining
 constant throughout execution. Cartridge address and data paths still
 have their normal timing requirements.
@@ -345,7 +356,7 @@ Individual Make targets can be run separately.
 | `dma` | Optional sweep of both DMA sources, H32 and H40, and all eight SDRAM phase offsets. Checks the FIFO and final VRAM contents |
 | `rom-dma` | Optional local ROM run with VDP DMA checks at the FIFO. Supply a raw, even-length image up to 8 MiB |
 | `video` | Every pixel in both 960×720 modes, sidebars, menu coordinates, repeating stereo DAC slots and HDMI packet recovery at 256 possible restart positions |
-| `loader` | Extensions, progress, all six FM IDs, ROM mask boundaries, sector and chunk boundaries, size limits, tail padding, short reads and errors |
+| `loader` | Extensions, mapped file offsets, progress, all six FM IDs, ROM mask boundaries, sector and chunk boundaries, size limits, tail padding, short reads and errors |
 | `boot` | S0 during the first SPI flash write, firmware through SPI flash pins, byte-for-byte SDRAM verification, SERV core ID read and first SD clock |
 | `stream` | Runs `boot`, then loads BIN, MD and GEN from a simulated FAT12 card and checks all WRAM writes, ROM data, menu writes and the timing of mask and FM mode changes |
 

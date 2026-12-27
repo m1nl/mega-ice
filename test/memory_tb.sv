@@ -3,7 +3,7 @@ module memory_tb;
   // The physical clock ratio sweeps through all 91 relative phases.
   always #91 f = ~f;
   always #456 m = ~m;
-  wire ready, run, accept, rv_ready, req, ack, done;
+  wire ready, run, rv_ready, req, ack, done;
   reg h = 0, u = 0;
   always #130 h = ~h;
   always #163 u = ~u;
@@ -38,11 +38,10 @@ module memory_tb;
   wire [1:0] we, ba, dqm;
   wire [ 3:0] cmd;
   wire [12:0] a;
-  reg loading = 0, valid = 0, abort_load = 0, rv_valid = 0;
-  reg  [ 7:0] payload = 0;
+  reg loading = 0, abort_load = 0, rv_valid = 0;
   reg  [31:0] wd = 0;
   reg  [ 3:0] be = 0;
-  reg  [22:0] rv_addr = 'h414;
+  reg  [23:0] rv_addr = 'h414;
   wire [31:0] rv_q;
   reg         game = 0;
   reg  [22:0] ga;
@@ -55,9 +54,6 @@ module memory_tb;
       .serv_reset(serv_reset),
       .loading   (loading),
       .abort_load(abort_load),
-      .valid     (valid),
-      .byte_in   (payload),
-      .accept    (accept),
       .run       (run),
       .rv_valid  (rv_valid),
       .rv_addr   (rv_addr),
@@ -118,11 +114,11 @@ module memory_tb;
       req_age <= 1;
       // Check physical addresses before the small SDRAM model truncates
       // row bits. Bank 2 starts at word zero in the upper SERV window.
-      if (host.state != host.CART_WRITE) begin
-        if (loading && rv_addr >= 23'h400000) begin
-          if (addr[23:1] !== {3'b100, rv_addr[21:2]}) $fatal(1, "wrong WRAM address %h", addr);
-        end else if (addr[23:1] !== {2'b01, rv_addr[22:2]}) $fatal(1, "wrong SERV address %h", addr);
-      end
+      if (rv_addr[23]) begin
+        if (!loading || run || addr[23:1] !== {2'b00, rv_addr[22:2]}) $fatal(1, "wrong cartridge address %h", addr);
+      end else if (loading && rv_addr[22]) begin
+        if (addr[23:1] !== {3'b100, rv_addr[21:2]}) $fatal(1, "wrong WRAM address %h", addr);
+      end else if (addr[23:1] !== {2'b01, rv_addr[22:2]}) $fatal(1, "wrong SERV address %h", addr);
     end else if (req != ack) begin
       if (issued !== {addr, data, we}) $fatal(1, "request payload changed before acknowledgement");
       req_age <= req_age + 1;
@@ -142,12 +138,6 @@ module memory_tb;
       if (ack_age < 2 || ack_prev != ack || ack != req) $fatal(1, "early or stale response");
     end
   end
-  task automatic send(input [7:0] v);
-    @(negedge m);
-    payload = v;
-    valid   = 1;
-    do @(posedge m); while (!accept);
-  endtask
   task automatic rv(input [3:0] mask, input [31:0] value);
     @(negedge m);
     be       = mask;
@@ -186,17 +176,22 @@ module memory_tb;
     rv(15, 32'h11223344);
     @(negedge m);
     loading = 1;
-    send(8'haa);
-    send(8'hbb);
-    @(negedge m);
-    valid      = 0;
+    rv_addr = 'h800000;
+    rv(3, 32'hbbaa);
     loading    = 0;
     abort_load = 1;
     repeat (15) @(negedge m);
     if (run) $fatal(1, "aborted load started");
     abort_load = 0;
+    // Reading the old header alone must not count as a new image.
     loading    = 1;
-    rv_addr    = 'h400000;
+    rv(0, 0);
+    if (rv_q[15:0] !== 16'hbbaa) $fatal(1, "cartridge half-word readback");
+    loading = 0;
+    repeat (3) @(negedge m);
+    if (run) $fatal(1, "read-only load started");
+    loading = 1;
+    rv_addr = 'h400000;
     rv(15, 32'habcdef01);
     rv(8, 32'h55000000);
     rv(0, 0);
@@ -205,22 +200,39 @@ module memory_tb;
     rv(15, 32'h87654321);
     rv_addr = 'h3ffffc;
     rv(15, 32'hdeadc0de);
-    send(8'h12);
-    send(8'h34);
-    send(8'h56);
-    send(8'h78);
+    // Write out of order across the 4 MiB boundary. Check each byte lane.
+    rv_addr = 'hfffffc;
+    rv(15, 32'hdeadbeef);
+    rv(1, 32'h00000012);
+    rv(2, 32'h00003400);
+    rv(4, 32'h00560000);
+    rv(8, 32'h78000000);
+    rv(0, 0);
+    if (rv_q !== 32'h78563412) $fatal(1, "cartridge byte masks");
+    rv_addr = 'hc00004;
+    rv(15, 32'hfedcba98);
+    rv_addr = 'h800000;
+    rv(15, 32'h78563412);
     @(negedge m);
-    valid   = 0;
     loading = 0;
-    if (run) $fatal(1, "released before final write");
+    if (run) $fatal(1, "released before commit");
     wait (run);
+    // Closed cartridge window must not issue any requests to the running game.
+    rv(15, 32'hdeadbeef);
+    rv(0, 0);
+    if (rv_q !== 0) $fatal(1, "cartridge accessible outside loading");
+    access ('h3ffffe, 0, 'h1234);
+    access ('h3fffff, 0, 'h5678);
+    access ('h200002, 0, 'h98ba);
+    access ('h200003, 0, 'hdcfe);
+    $display("Mapped cartridge endianness, byte masks, address range and isolation passed");
     rv_addr = 'h400000;
     rv(0, 0);
     if (rv_q !== 32'h11223344) $fatal(1, "SERV data changed by WRAM writes");
-    access ('h400000, 0, 'hef01);
-    access ('h400001, 0, 'h55cd);
-    access ('h407ffe, 0, 'h4321);
-    access ('h407fff, 0, 'h8765);
+    access ('h400000, 0, 'h01ef);
+    access ('h400001, 0, 'hcd55);
+    access ('h407ffe, 0, 'h2143);
+    access ('h407fff, 0, 'h6587);
     $display("SERV bit 22 selects WRAM only during loading, first and last words passed");
     fork
       repeat (50) begin

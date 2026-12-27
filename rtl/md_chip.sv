@@ -35,8 +35,8 @@ module md_chip #(
   // ---------------------------------------------------------------------------
   // Chipset reset and Z80 RAM initialization
   // ---------------------------------------------------------------------------
-  reg [16:0] startup = 0;
-  // Keep the 17-bit terminal count out of the bus and CPU reset paths.
+  reg [12:0] startup = 0;
+  // Keep the terminal count out of the bus and CPU reset paths.
   reg        initializing = 1;
   always @(posedge clk)
     if (reset) begin
@@ -44,7 +44,7 @@ module md_chip #(
       initializing <= 1;
     end else if (initializing) begin
       startup      <= startup + 1'b1;
-      initializing <= startup != 17'h1fffe;
+      initializing <= ~&startup;
     end
   wire       chip_reset = reset || initializing;
   // Hold the console request interface for three more fclk edges after
@@ -53,15 +53,15 @@ module md_chip #(
   always @(posedge clk)
     if (reset) memory_hold <= 3'b111;
     else memory_hold <= {memory_hold[1:0], initializing};
-  wire memory_reset = reset || memory_hold[2];
+  wire        memory_reset = reset || memory_hold[2];
 
   // Sweep all 8 KiB through the normal write port while the Z80 is held.
   wire [12:0] zram_addr;
-  wire [7:0] zram_wdata;
-  wire zram_we;
-  reg [7:0] zram[0:8191]  /* synthesis syn_ramstyle="block_ram" */;
-  reg [7:0] zram_rdata;
-  wire [12:0] zram_port_addr = chip_reset ? startup[12:0] : zram_addr;
+  wire [ 7:0] zram_wdata;
+  wire        zram_we;
+  reg  [ 7:0] zram                                              [0:8191]  /* synthesis syn_ramstyle="block_ram" */;
+  reg  [ 7:0] zram_rdata;
+  wire [12:0] zram_port_addr = chip_reset ? startup : zram_addr;
   always @(posedge clk) begin
     if (chip_reset || zram_we) zram[zram_port_addr] <= chip_reset ? 8'b0 : zram_wdata;
     zram_rdata <= zram[zram_port_addr];

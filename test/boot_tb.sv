@@ -5,7 +5,7 @@ module boot_tb;
   // The physical clock ratio sweeps through all 91 relative phases.
   always #91 f = ~f;
   always #456 m = ~m;
-  wire ready, run, accept, rv_ready, req, ack;
+  wire ready, run, rv_ready, req, ack;
   reg s0_n = 1;
   wire rst_sdram_n, rst_mclk_n, rst_fclk_n, rst_hclk_n, rst_uclk_n, serv_reset;
   rst_sync resets (
@@ -26,10 +26,9 @@ module boot_tb;
   wire [1:0] we, ba, dqm;
   wire [ 3:0] cmd;
   wire [12:0] a;
-  wire loading, valid, abort_load, fm_port0, rv_valid;
+  wire loading, abort_load, fm_port0, rv_valid;
   wire [ 6:0] rom_mask;
-  wire [ 7:0] payload;
-  wire [22:0] rv_addr;
+  wire [23:0] rv_addr;
   wire [31:0] wd, rv_q;
   wire [3:0] be;
   wire cs, sck, mosi, sd_clk;
@@ -62,9 +61,6 @@ module boot_tb;
       .abort_load    (abort_load),
       .fm_port0      (fm_port0),
       .rom_mask      (rom_mask),
-      .rom_do        (payload),
-      .rom_do_ready  (accept),
-      .rom_do_valid  (valid),
       .rv_valid      (rv_valid),
       .rv_ready      (rv_ready),
       .rv_addr       (rv_addr),
@@ -86,9 +82,6 @@ module boot_tb;
       .serv_reset(serv_reset),
       .loading   (loading),
       .abort_load(abort_load),
-      .valid     (valid),
-      .byte_in   (payload),
-      .accept    (accept),
       .run       (run),
       .rv_valid  (rv_valid),
       .rv_addr   (rv_addr),
@@ -148,6 +141,7 @@ module boot_tb;
   localparam integer WRAM_BASE  = 2 * 1024 * 512;
   localparam integer WRAM_WORDS = 32768;
   integer       wram_writes = 0;
+  integer       cart_bytes = 0;
   time          clear_start;
   reg     [7:0] last_config = 0;
   reg           was_loading = 0;
@@ -162,6 +156,11 @@ module boot_tb;
     if (prev_req != req) held <= {addr, write_bytes, we};
     else if (host.state != 0 && held !== {addr, write_bytes, we})
       $fatal(1, "boot payload changed from %h to %h before ack", held, {addr, write_bytes, we});
+    if (loading && !was_loading) cart_bytes <= 0;
+    if (prev_req != req && addr[23:22] == 2'b00) begin
+      if (!loading || run || addr[21:0] >= 770) $fatal(1, "bad cartridge access at %h", addr);
+      cart_bytes <= cart_bytes + we[0] + we[1];
+    end
     if (prev_req != req && addr[23:22] == 2'b10) begin
       if (!loading || run || we !== 2'b11 || data !== 0 || addr[21:0] !== wram_writes % WRAM_WORDS)
         $fatal(1, "unexpected WRAM request at %h data %h mask %b", addr, data, we);
@@ -180,11 +179,7 @@ module boot_tb;
       status_line <= {status_line[8*21-1:0], io.ext_wdata[7:0]};
       if (io.ext_wdata[7:0] == "]") begin
         if (io.ext_wdata[20:16] != 24) $fatal(1, "wrong progress position");
-        case (updates % 3)
-          0: if (status_line !== "0/1K [#####-----------") $fatal(1, "bad header progress");
-          1: if (status_line !== "1/1K [###############-") $fatal(1, "bad bulk progress");
-          2: if (status_line !== "1/1K [################") $fatal(1, "bad tail progress");
-        endcase
+        if (status_line !== "1/1K [################") $fatal(1, "bad ROM progress");
         updates <= updates + 1;
       end
     end
@@ -214,20 +209,20 @@ module boot_tb;
     end
     wait (io.flash_loaded);
     for (i = 0; i < 131072; i = i + 1)
-    if (model.mem[524288+i] !== {image[2*i+1], image[2*i]})
-      $fatal(1, "flash mismatch at %h got %h expected %h", 2 * i, model.mem[524288+i], {image[2*i+1], image[2*i]});
+    if (model.mem[524288+i] !== {image[2*i], image[2*i+1]})
+      $fatal(1, "flash mismatch at %h got %h expected %h", 2 * i, model.mem[524288+i], {image[2*i], image[2*i+1]});
     $display("SPI flash to SDRAM passed (%0d firmware bytes)", bytes);
     if ($test$plusargs("stream")) begin
       for (integer pass = 0; pass < 3; pass++) begin
         // Simulate RAM left dirty by the preceding game.
         for (i = 0; i <= WRAM_WORDS; i++) model.mem[WRAM_BASE+i] = 16'ha500 + pass;
-        wait ((loading && valid) || abort_load || run);
+        wait ((loading && rv_valid && rv_addr[23]) || abort_load || run);
         if (run || abort_load || {rom_mask, fm_port0} !== (pass == 0 ? 8'hfe : {7'd0, pass == 1}))
           $fatal(1, "previous cartridge settings lost on start %0d", pass);
         wait (run || abort_load);
-        if (abort_load || host.cart_word_count !== 770 || rom_mask !== 0 || fm_port0 !== (pass != 1))
-          $fatal(1, "bad load %0d, words %0d mask %h FM mode %b", pass, host.cart_word_count, rom_mask, fm_port0);
-        if (updates != 3 * (pass + 1)) $fatal(1, "bad progress update count %0d", updates);
+        if (abort_load || cart_bytes !== 1540 || rom_mask !== 0 || fm_port0 !== (pass != 1))
+          $fatal(1, "bad load %0d, bytes %0d mask %h FM mode %b", pass, cart_bytes, rom_mask, fm_port0);
+        if (updates != pass + 1) $fatal(1, "bad progress update count %0d", updates);
         if (wram_writes != WRAM_WORDS * (pass + 1)) $fatal(1, "incomplete WRAM clear");
         for (i = 0; i < WRAM_WORDS; i++)
         if (model.mem[WRAM_BASE+i] !== 0) $fatal(1, "dirty WRAM word %0d on load %0d", i, pass);
@@ -247,7 +242,7 @@ module boot_tb;
             $fatal(1, "bad stream word %d", i);
         end
         if (model.mem[768] !== 16'habcd || model.mem[769] !== 16'hffff) $fatal(1, "bad ROM tail");
-        $display("SERV cartridge %0d, words %0d FM mode %b", pass, host.cart_word_count, fm_port0);
+        $display("SERV cartridge %0d, bytes %0d FM mode %b", pass, cart_bytes, fm_port0);
         if (pass < 2) wait (!run);
       end
       $display("SERV FatFs BIN/MD/GEN reloads, WRAM clearing, OSD progress, ROM mask and FM control passed");

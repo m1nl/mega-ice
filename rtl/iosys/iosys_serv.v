@@ -15,7 +15,9 @@ module iosys_serv #(
     parameter        FREQ = 21_477_000,
     parameter [14:0] COLOR_LOGO = 15'b00000_10101_00000,
     parameter [15:0] CORE_ID = 1,   // MegaIce sets this to 4 in top.sv
-    parameter        UART = 0
+    parameter        UART = 0,
+    parameter        ENABLE_CYCLE_COUNTER = 0,
+    parameter        ENABLE_FLASH_WRITE = 0  // Post-boot SPI access, including readback
 ) (
     input clk,                      // SERV clock (mclk)
     input hclk,                     // HDMI clock
@@ -35,15 +37,11 @@ module iosys_serv #(
     output reg fm_port0,
     output reg [6:0] rom_mask,
     output reg rom_loading,         // high from start until commit or abort
-    output [7:0] rom_do,            // cartridge byte in file order
-    output reg rom_do_valid,        // hold the byte until the host accepts it
-    input  wire rom_do_ready,       // host can accept a byte
 
-    // The 32-bit SERV bus addresses 8 MiB. During cartridge loading,
-    // md_host maps the upper 4 MiB to the console WRAM bank.
+    // SERV accesses the cartridge directly at 0x00800000 during loading.
     output rv_valid,                // 1: active memory access
     input  rv_ready,                // pulse when access is done
-    output [22:0] rv_addr,          // 8MB memory space
+    output wire [23:0] rv_addr,     // 8 MiB SERV space and 8 MiB cartridge
     output [31:0] rv_wdata,         // 32-bit write data
     output  [3:0] rv_wstrb,         // 4 byte write strobe
     input  [31:0] rv_rdata,         // 32-bit read data
@@ -73,11 +71,13 @@ module iosys_serv #(
 /* verilator lint_off WIDTHTRUNC */
 
 localparam FIRMWARE_SIZE = 256 * 1024;
+localparam FLASH_ADDR_BITS = $clog2(FIRMWARE_SIZE);
 
 reg flash_loaded;
 reg flash_loading;
 
-reg [20:0] flash_addr = {21{1'b1}};
+// Pre-increment the 18-bit byte address so the first strobe writes address zero.
+reg [FLASH_ADDR_BITS-1:0] flash_addr = {FLASH_ADDR_BITS{1'b1}};
 
 reg flash_start;
 wire [7:0] flash_dout;
@@ -93,7 +93,7 @@ reg flash_wr;
 wire [31:0] spiflash_reg_do;
 wire spiflash_reg_wait;
 
-wire [20:0] flash_next_addr = flash_addr + 1;
+wire [FLASH_ADDR_BITS-1:0] flash_next_addr = flash_addr + 1'b1;
 
 always @(posedge clk, negedge resetn) begin
     if (~resetn) begin
@@ -103,7 +103,7 @@ always @(posedge clk, negedge resetn) begin
         flash_wr <= 0;
         flash_d <= 0;
         flash_wstrb <= 0;
-        flash_addr <= {21{1'b1}};
+        flash_addr <= {FLASH_ADDR_BITS{1'b1}};
 
     end else begin
         flash_start <= 0;
@@ -116,7 +116,9 @@ always @(posedge clk, negedge resetn) begin
         end
 
         if (flash_loading) begin
-            if (flash_addr == FIRMWARE_SIZE-1 && rv_ready) begin
+            // Reset and the final byte share the same address. The byte
+            // enables stay zero until the first strobe and hold through ack.
+            if (flash_addr == FIRMWARE_SIZE-1 && (|flash_wstrb) && rv_ready) begin
                 flash_loading <= 0;
                 flash_loaded <= 1;
             end
@@ -176,10 +178,6 @@ wire [31:0] simplespimaster_reg_do;
 wire        simplespimaster_reg_wait;
 
 wire        romload_reg_ctrl_sel = ext_valid && (ext_addr == 8'h30);       // write 1 to start loading, 0 to finish loading
-wire        romload_stream_sel;
-wire        romload_reg_data_sel = ext_valid && (ext_addr == 8'h34);       // write once to load 4 bytes
-reg         romload_reg_data_ready;
-
 wire        joystick_reg_sel = ext_valid && (ext_addr == 8'h40);
 
 reg [31:0] time_reg, cycle_reg;
@@ -193,7 +191,7 @@ wire        spiflash_reg_word_sel = ext_valid && (ext_addr == 8'h74);
 wire        spiflash_reg_ctrl_sel = ext_valid && (ext_addr == 8'h78);
 
 assign ext_ready = textdisp_reg_char_sel || simpleuart_reg_div_sel ||
-            romload_reg_ctrl_sel || romload_reg_data_ready || joystick_reg_sel || time_reg_sel || cycle_reg_sel || id_reg_sel ||
+            romload_reg_ctrl_sel || joystick_reg_sel || time_reg_sel || cycle_reg_sel || id_reg_sel ||
             (simpleuart_reg_dat_sel && !simpleuart_reg_dat_wait) ||
             ((simplespimaster_reg_byte_sel || simplespimaster_reg_word_sel) && !simplespimaster_reg_wait) ||
             (spiflash_reg_byte_sel || spiflash_reg_word_sel) && !spiflash_reg_wait ||
@@ -301,8 +299,6 @@ assign ext_addr  = wb_ext_adr[7:0];
 assign ext_wdata = wb_ext_dat;
 assign ext_wstrb = wb_ext_we ? wb_ext_sel : 4'b0000;
 
-assign romload_stream_sel = wb_ext_stb && wb_ext_adr[31];
-
 assign wb_ext_rdt = ext_rdata;
 assign wb_ext_ack = ext_ready;
 
@@ -378,60 +374,7 @@ simplespimaster simplespi (
     .reg_wait(simplespimaster_reg_wait)
 );
 
-// Cartridge control at 0x4000_0030. The data register at 0x4000_0034
-// and the streaming window at 0x8000_0000 feed the same byte queue.
-wire romload_req = romload_stream_sel || romload_reg_data_sel;
-
-reg  romload_seen;
-
-reg [31:0] rom_do_buf;
-reg  [2:0] rom_cnt;
-
-assign rom_do = rom_do_buf[7:0];
-
-// Acknowledge each bus store once. The lowest enabled byte goes first.
-// rom_cnt counts bytes queued after the byte currently on rom_do.
-always @(posedge clk, negedge resetn) begin
-    if (~resetn) begin
-        romload_seen <= 1'b0;
-        romload_reg_data_ready <= 1'b0;
-
-        rom_cnt <= 3'd0;
-        rom_do_valid <= 1'b0;
-        rom_do_buf <= 0;
-
-    end else begin
-        if (!romload_req)
-            romload_seen <= 1'b0;
-
-        romload_reg_data_ready <= 1'b0;
-
-        if (rom_do_ready || !rom_do_valid) begin
-            rom_do_valid <= 1'b0;
-
-            if (rom_cnt != 3'd0) begin
-                rom_do_buf <= {8'd0, rom_do_buf[31:8]};
-                rom_cnt <= rom_cnt - 3'd1;
-                rom_do_valid <= 1;
-
-            end else if (romload_req && !romload_seen) begin
-                rom_do_buf <= ext_wstrb[0] ? ext_wdata                 :
-                              ext_wstrb[1] ? {8'b0,  ext_wdata[31: 8]} :
-                              ext_wstrb[2] ? {16'b0, ext_wdata[31:16]} :
-                              ext_wstrb[3] ? {24'b0, ext_wdata[31:24]} : ext_wdata;
-
-                rom_cnt <= {2'b0, ext_wstrb[0]} + {2'b0, ext_wstrb[1]} +
-                           {2'b0, ext_wstrb[2]} + {2'b0, ext_wstrb[3]} - 3'd1;
-
-                rom_do_valid <= |ext_wstrb;
-
-                romload_seen <= 1'b1;
-                romload_reg_data_ready <= 1;
-            end
-        end
-    end
-end
-
+// Cartridge control at 0x4000_0030.
 // Bit 0 starts loading and bit 1 aborts. Clearing both on a write that
 // includes the second byte commits the FM mode (bit 2) and ROM mask (14:8).
 always @(posedge clk, negedge resetn) begin
@@ -455,7 +398,11 @@ end
 
 // SPI flash at 0x4000_0070. At boot copy 256 KiB from flash offset
 // 0x500000 to SERV address zero.
-spiflash #(.ADDR(24'h500000), .LEN(FIRMWARE_SIZE)) flash (
+spiflash #(
+    .ADDR(24'h500000),
+    .LEN(FIRMWARE_SIZE),
+    .ENABLE_MMIO(ENABLE_FLASH_WRITE)
+) flash (
     .clk(clk), .resetn(resetn),
     .ncs(flash_spi_cs_n), .miso(flash_spi_miso), .mosi(flash_spi_mosi),
     .sck(flash_spi_clk),
@@ -469,7 +416,7 @@ spiflash #(.ADDR(24'h500000), .LEN(FIRMWARE_SIZE)) flash (
 );
 
 // RV memory access
-assign rv_addr  = flash_loading ? {11'b0, flash_addr} : mem_addr;
+assign rv_addr  = flash_loading ? {{(24-FLASH_ADDR_BITS){1'b0}}, flash_addr} : mem_addr[23:0];
 assign rv_wdata = flash_loading ? {flash_d, flash_d, flash_d, flash_d} : mem_wdata;
 assign rv_wstrb = flash_loading ? flash_wstrb : mem_wstrb;
 assign rv_valid = flash_loading ? flash_wr : mem_valid;
@@ -487,7 +434,7 @@ always @(posedge clk, negedge resetn) begin
         cycle_reg <= 0;
 
     end else begin
-        cycle_reg <= cycle_reg + 1;
+        cycle_reg <= ENABLE_CYCLE_COUNTER ? cycle_reg + 1'b1 : 32'd0;
         time_cnt <= time_cnt + 1;
         if (time_cnt == FREQ/1000-1) begin
             time_cnt <= 0;

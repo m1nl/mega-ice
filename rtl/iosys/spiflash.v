@@ -4,20 +4,21 @@
 
 // Spi flash module with two functions,
 // 1. Inital program loading from flash
-// 2. MMIO interface for R/W accesses to the flash
+// 2. Optional MMIO interface for R/W accesses to the flash
 // 
 // MMIO Registers:
-// 0x200_0070: Byte reg. Write to initiate a byte transfer.
+// 0x4000_0070: Byte reg. Write to initiate a byte transfer.
 //             The lowest byte is transfered over SPI.
 //             Then a read will return the received byte.
-// 0x200_0074: Word transfer. Writes and reads 4 bytes.
-// 0x200_0078: Control register (write-only). [0]=CS_N
+// 0x4000_0074: Word transfer. Writes and reads 4 bytes.
+// 0x4000_0078: Control register (write-only). [0]=CS_N
 //
 // Chip is Winbond W25Q64
 module spiflash #(
     parameter CLK_DIV = 2,
     parameter [23:0] ADDR = 1024*1024,
-    parameter LEN = 1024
+    parameter LEN = 1024,
+    parameter ENABLE_MMIO = 0
 ) (
     input clk,
     input resetn,
@@ -38,7 +39,7 @@ module spiflash #(
     input	      	  reg_word_we,	// 1: write-read a word
     input             reg_ctrl_we,  // 1: write control register
     input      [31:0] reg_di,
-    output reg [31:0] reg_do,
+    output wire [31:0] reg_do,
     output            reg_wait
 );
 
@@ -64,11 +65,14 @@ wire spi_ready;
 
 reg [20:0] cnt;         // transfer byte count, max 2MB
 
-assign reg_wait = wait_buf & (reg_byte_we | reg_word_we);
+reg [31:0] mmio_rx;
 reg wait_buf = 1;
 reg reg_byte_we_r, reg_word_we_r;
 reg active, new_request;
 wire new_request_t = (reg_byte_we && ~reg_byte_we_r) || (reg_word_we && ~reg_word_we_r);
+
+assign reg_do = ENABLE_MMIO ? mmio_rx : 32'd0;
+assign reg_wait = ENABLE_MMIO && wait_buf && (reg_byte_we || reg_word_we);
 
 SPI_Master #(.CLKS_PER_HALF_BIT(CLK_DIV)) spi (
   .i_Clk(clk), .i_Rst_L(resetn),
@@ -96,11 +100,6 @@ always @(posedge clk) begin
         reg_word_we_r <= reg_word_we;
         if (start)
             load_pending <= 1'b1;
-        if (state == MMIO && new_request_t)
-            new_request <= 1;
-
-        if (state == MMIO && reg_ctrl_we)
-            ncs_buf <= reg_di[0];
 
         spi_start <= 0;
         wait_buf <= 1;
@@ -156,7 +155,7 @@ always @(posedge clk) begin
             dout <= data_out;
             dout_strb <= 1'b1;
             if (cnt == LEN) begin
-                state <= MMIO;
+                state <= ENABLE_MMIO ? MMIO : IDLE;
                 busy <= 0;
                 ncs_buf <= 1'b1;
                 cnt <= 0;
@@ -165,7 +164,12 @@ always @(posedge clk) begin
                 spi_start <= 1;
             end
         end
-        MMIO: begin
+        MMIO: if (ENABLE_MMIO) begin
+            if (new_request_t)
+                new_request <= 1;
+            if (reg_ctrl_we)
+                ncs_buf <= reg_di[0];
+
             if (spi_ready && ~spi_start && (new_request_t || new_request || active)) begin
                 // send
                 if (new_request || new_request_t) begin
@@ -185,7 +189,7 @@ always @(posedge clk) begin
 
                 // receive
                 if (~new_request)
-                    reg_do[cnt*8 +: 8] <= data_out;
+                    mmio_rx[cnt*8 +: 8] <= data_out;
             end
         end
         default: state <= INIT_SELECT;

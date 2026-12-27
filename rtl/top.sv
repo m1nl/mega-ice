@@ -106,7 +106,8 @@ module top (
   wire [1:0] game_left, game_right, game_up, game_down;
   wire [1:0] game_a, game_b, game_x, game_y, game_select, game_start;
   wire [7:0] game_extra;
-  wire [23:0] buttons, md_buttons;
+  // Both consumers sample the USB host's latched button levels asynchronously.
+  wire [23:0] menu_buttons, pad_buttons;
   assign usb_pull_dp = 0;
   assign usb_pull_dn = 0;
   usb_hid_host #(
@@ -157,7 +158,7 @@ module top (
     wire c = |game_extra[4*p+:2];  // RT (M30 C) or R
     wire z = |game_extra[4*p+2+:2];  // LT (M30 Z) or L
     // SERV order follows the USB host button labels.
-    assign buttons[12*(1-p)+:12] = {
+    assign menu_buttons[12*(1-p)+:12] = {
       c,
       z,
       game_x[p],
@@ -172,7 +173,7 @@ module top (
       game_b[p]
     };
     // MiSTer order: Z Y X Mode Start C B A Up Down Left Right.
-    assign md_buttons[12*(1-p)+:12] = {
+    assign pad_buttons[12*(1-p)+:12] = {
       z,
       game_y[p],
       game_x[p],
@@ -187,25 +188,15 @@ module top (
       game_right[p]
     };
   end
-  reg [23:0] menu_meta, menu_buttons, pad_meta, pad_buttons;
-  always @(posedge mclk) begin
-    menu_meta    <= buttons;
-    menu_buttons <= menu_meta;
-  end
-  always @(posedge fclk) begin
-    pad_meta    <= md_buttons;
-    pad_buttons <= pad_meta;
-  end
 
   // ---------------------------------------------------------------------------
-  // SERV firmware, menu and cartridge stream
+  // SERV firmware, menu and cartridge loading
   // ---------------------------------------------------------------------------
   wire overlay, flash_clk, abort_load;
-  wire cart_valid, cart_ready;
   wire rv_valid, rv_ready;
-  wire [7:0] osd_x, osd_y, cart_byte;
+  wire [7:0] osd_x, osd_y;
   wire [14:0] osd_color;
-  wire [22:0] rv_addr;
+  wire [23:0] rv_addr;
   wire [31:0] rv_wdata, rv_q;
   wire [3:0] rv_we;
   iosys_serv #(
@@ -227,9 +218,6 @@ module top (
       .abort_load      (abort_load),
       .fm_port0        (fm_port0),
       .rom_mask        (rom_mask),
-      .rom_do          (cart_byte),
-      .rom_do_valid    (cart_valid),
-      .rom_do_ready    (cart_ready),
       .rv_valid        (rv_valid),
       .rv_ready        (rv_ready),
       .rv_addr         (rv_addr),
@@ -274,9 +262,6 @@ module top (
       .serv_reset(serv_reset),
       .loading   (loading),
       .abort_load(abort_load),
-      .valid     (cart_valid),
-      .accept    (cart_ready),
-      .byte_in   (cart_byte),
       .run       (run),
       .rv_valid  (rv_valid),
       .rv_addr   (rv_addr),

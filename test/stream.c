@@ -13,15 +13,18 @@ int __wrap_sd_readsector_multi(uint32_t lba, uint8_t *out, uint32_t count) {
     unsigned cart = lba < 3 ? 0 : (lba - 3) / 4;
     if (cart >= 3) return 0;
     lba -= cart * 4;
-    // After the buffered header, the next two sectors go straight to SDRAM.
-    if (lba == 4) {
-        if (count != 2 || out != reg_romload_stream) return 0;
-        volatile uint32_t *stream = (volatile uint32_t *)out;
+    // FatFs delivers all three complete sectors to the cartridge in one call.
+    if (lba == 3) {
+        if (count != 3 || (uintptr_t)out != 0x800000u) return 0;
+        memset(out, 0, 0x183);
+        memcpy(out + 0x183, cart == 1 ? "T-44016X" : "T-44016 ", 8);
+        memset(out + 0x18b, 0, 512 - 0x18b);
+        uint32_t *words = (uint32_t *)(out + 512);
         for (unsigned i = 0; i < 256; ++i)
-            stream[i] = 0x78563412u ^ (i * 0x01010101u);
+            words[i] = 0x78563412u ^ (i * 0x01010101u);
         return 1;
     }
-    if (count != 1 || (uintptr_t)out >= 0x80000000u) return 0;
+    if (count != 1 || (uintptr_t)out >= 0x800000u) return 0;
     memset(out, 0, 512);
     switch (lba) {
     case 0:
@@ -52,9 +55,6 @@ int __wrap_sd_readsector_multi(uint32_t lba, uint8_t *out, uint32_t count) {
             out[32*i + 28] = 2;
             out[32*i + 29] = 6;
         }
-        break;
-    case 3:
-        memcpy(out + 0x183, cart == 1 ? "T-44016X" : "T-44016 ", 8);
         break;
     case 6:
         out[0] = 0xab;

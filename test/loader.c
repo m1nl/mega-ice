@@ -6,25 +6,22 @@
 #include <stdio.h>
 #include <string.h>
 #include "firmware/firmware.h"
-#include "firmware/fatfs/ffconf.h"
 
 typedef unsigned FIL;
 enum { FR_OK, FA_READ };
-enum { OK, OPEN, SHORT, ERROR, CLOSE, HEADER_SHORT, HEADER_ERROR };
-static unsigned fault, size, offset, sent, begin, commit, aborts, hidden;
-static unsigned streamed, reads, progress, bar, mode;
+enum { OK, OPEN, SHORT, ERROR, CLOSE, FIRST_SHORT, FIRST_ERROR };
+static unsigned fault, size, offset, begin, commit, aborts, hidden;
+static unsigned reads, progress, bar, mode;
 static const char *product_id;
-static uint32_t stream_port;
+static uint8_t md_rom[0x800000 + 1];
 static uint32_t md_wram[65536 / sizeof(uint32_t)];
-#define reg_romload_stream ((void *)&stream_port)
-static char load_buf[1024], load_fname[1024], pwd[] = "/roms";
+static char load_fname[1024], pwd[] = "/roms";
 static char *file_names[1];
 static bool core_running;
 void status(char *s) { if (!*s) bar = 0; }
 static void check_progress(const char *fmt, unsigned loaded, unsigned total) {
     assert(!strcmp(fmt, "%d/%dK [") && begin && !commit && !aborts);
     assert(loaded == offset / 1024 && total == size / 1024);
-    assert(offset == size || sent == offset);
     assert(!bar);
 }
 static void check_bar(int c) {
@@ -51,24 +48,12 @@ static int f_close(FIL *f) { (void)f; return fault == CLOSE; }
 static int f_read(FIL *f, void *buf, unsigned n, unsigned *actual) {
     assert(begin == 1 && !aborts && !commit && offset + n <= *f);
     unsigned left = *f - offset;
-    unsigned whole = left - left % FF_MAX_SS;
-    if (!offset) {
-        assert(buf == load_buf && n == (left < FF_MAX_SS ? left : FF_MAX_SS));
-    } else if (whole) {
-        assert(buf == reg_romload_stream && offset == sent);
-        assert(n == (whole < ROM_READ_CHUNK ? whole : ROM_READ_CHUNK));
-        ++reads;
-    } else {
-        assert(buf == load_buf && n == left && n < FF_MAX_SS);
-    }
-    if (fault == (offset ? ERROR : HEADER_ERROR)) return 1;
-    *actual = n - (fault == (offset ? SHORT : HEADER_SHORT));
-    if (buf == reg_romload_stream) {
-        streamed += *actual;
-        sent += *actual;
-    } else {
-        for (unsigned i = 0; i < *actual; ++i) load_buf[i] = rom_byte(offset + i);
-    }
+    assert(buf == md_rom + offset);
+    assert(n == (left < ROM_READ_CHUNK ? left : ROM_READ_CHUNK));
+    ++reads;
+    if (fault == (offset ? ERROR : FIRST_ERROR)) return 1;
+    *actual = n - (fault == (offset ? SHORT : FIRST_SHORT));
+    for (unsigned i = 0; i < *actual; ++i) ((uint8_t *)buf)[i] = rom_byte(offset + i);
     offset += *actual;
     return FR_OK;
 }
@@ -87,11 +72,6 @@ static void core_ctrl(uint32_t value) {
     }
     else { assert(value == 2); ++aborts; }
 }
-static void core_data(uint32_t value) {
-    assert(begin == 1 && !aborts && !commit);
-    for (unsigned i = 0; i < 4; ++i, ++sent)
-        assert((uint8_t)(value >> (i * 8)) == (sent < size ? rom_byte(sent) : 255));
-}
 static void overlay(int enable) { assert(!enable); ++hidden; }
 
 #define printf check_progress
@@ -105,17 +85,20 @@ static void test(char *name, unsigned bytes, unsigned fail, bool starts, bool su
     file_names[0] = name;
     size = bytes;
     fault = fail;
-    offset = sent = begin = commit = aborts = hidden = streamed = reads = progress = 0;
+    offset = begin = commit = aborts = hidden = reads = progress = 0;
+    if (size <= 0x800000) memset(md_rom, 0xa5, ((size + 3u) & ~3u) + 1);
     core_running = false;
     memset(md_wram, 0xa5, sizeof md_wram);
     assert((loadmd(0) == 0) == success);
     assert(begin == starts && commit == success && aborts == (starts && !success));
     assert(hidden == success && core_running == success);
     if (success) {
-        assert(offset == size && sent == ((size + 3u) & ~3u));
-        assert(streamed == (size < FF_MAX_SS ? 0 : size - size % FF_MAX_SS - FF_MAX_SS));
-        assert(reads == (streamed + ROM_READ_CHUNK - 1) / ROM_READ_CHUNK);
-        assert(progress == 1 + reads + (size > FF_MAX_SS && size % FF_MAX_SS != 0));
+        assert(offset == size && reads == (size + ROM_READ_CHUNK - 1) / ROM_READ_CHUNK);
+        assert(progress == reads);
+        for (unsigned i = 0; i < size; ++i) assert(md_rom[i] == rom_byte(i));
+        unsigned padded = (size + 3u) & ~3u;
+        for (unsigned i = size; i < padded; ++i) assert(md_rom[i] == 255);
+        assert(md_rom[padded] == 0xa5);
     } else {
         for (unsigned i = 0; i < sizeof md_wram / sizeof *md_wram; ++i)
             assert(md_wram[i] == 0xa5a5a5a5u);
@@ -152,8 +135,8 @@ int main(void) {
     test("ssf2.md", 5242880, OK, true, true);
     test("x.bin", 131072, SHORT, true, false);
     test("x.bin", 131072, ERROR, true, false);
-    test("x.bin", 1026, SHORT, true, false);
-    test("x.bin", 1026, ERROR, true, false);
+    test("x.bin", 65538, SHORT, true, false);
+    test("x.bin", 65538, ERROR, true, false);
     test("x.bin", 1026, CLOSE, true, false);
     assert(!mode);
     const char *ids[] = {"T-35036 ", "T-25073 ", "MK-1137-", "G-4034  ", "T-44016 ", "T-44023 "};
@@ -166,11 +149,11 @@ int main(void) {
     }
     test("x.bin", 2097152, OK, true, true);
     assert(mode == 1);
-    test("x.bin", 1026, HEADER_ERROR, true, false);
-    test("x.bin", 1026, HEADER_SHORT, true, false);
+    test("x.bin", 1026, FIRST_ERROR, true, false);
+    test("x.bin", 1026, FIRST_SHORT, true, false);
     test("x.bin", 1026, CLOSE, true, false);
     product_id = "T-44023X";
     test("x.bin", 512, OK, true, true);
     assert(!mode);
-    puts("BIN/MD/GEN streaming, 64 KiB to 8 MiB ROM masks, progress bar, FM status IDs, WRAM clearing, tail padding and aborts passed");
+    puts("BIN/MD/GEN mapped loads, 64 KiB to 8 MiB ROM masks, progress bar, FM status IDs, WRAM clearing, tail padding and aborts passed");
 }
