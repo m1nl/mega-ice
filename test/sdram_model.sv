@@ -15,17 +15,20 @@ module sdram_model #(
   reg     [ 3:0] opened = 0;
   integer        act        [                   0:3];
   integer cycle = 0, last_act = -100, last_ref = -100;
-  reg [1:0] valid = 0;
-  reg [15:0] data, pipe, q;
+  // All benches use 182 ticks per 9.312 ns fclk period. Use a fixed
+  // 6 ns delay for both DQ enable and release, as in the z386 model.
+  localparam integer DQ_DELAY = 117;
+  reg read_pending = 0;
+  reg [15:0] data, q;
   reg                  driving = 0;
   wire [ROW_BITS+10:0] index = {ba, row[ba][ROW_BITS-1:0], a[8:0]};
   assign dq = driving ? q : 16'bz;
   always @(negedge clk) begin
-    cycle   <= cycle + 1;
-    valid   <= {valid[0], cmd == 5};
-    pipe    <= data;
-    q       <= pipe;
-    driving <= valid[1];
+    cycle        <= cycle + 1;
+    // READ at edge N launches DQ after N+1, valid across N+2.
+    read_pending <= cmd == 5;
+    if (read_pending) q <= #DQ_DELAY data;
+    if (read_pending || driving) driving <= #DQ_DELAY read_pending;
     if (last_ref >= 0 && cycle - last_ref > 825) $fatal(1, "refresh overdue");
     case (cmd)
       1: begin

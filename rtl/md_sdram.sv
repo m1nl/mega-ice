@@ -5,8 +5,8 @@
 // x16, four banks, 13 row / 9 column. The SDRAM samples on the
 // falling system edge. Each client owns a slot every eight clocks.
 // phase        0     1     2     3     4     5     6     7
-// game         ACT         CAS         DQ    latch
-// host         DQ    latch             ACT         CAS
+// game         ACT         CAS               DQ    done
+// host               DQ    ack         ACT         CAS
 // Reads at CL2 and single-word writes use auto-precharge. The controller
 // accepts only one outstanding request per client. Host uses a toggle.
 module md_sdram #(
@@ -77,10 +77,10 @@ module md_sdram #(
   // 2 holds WRAM and 3 is unused. The console can select only 0 or 2.
   wire [23:0] game_addr = {addr[22], 1'b0, addr[21:0]};
   wire [23:0] slot_addr = phase[2] ? host_addr : game_addr;
-  // Sample near the end of the CL2 data window. The forwarded
-  // clock goes high on this edge, one SDR clock after DQ launch.
+  // With the inverted SDRAM clock and CL2, capture three rising edges
+  // after issuing READ. The client register takes the word one tick later.
   reg  [15:0] dq_in;
-  always @(negedge clk) dq_in <= dq;
+  always @(posedge clk) dq_in <= dq;
 
   // ---------------------------------------------------------------------------
   // Power-up sequence and eight-phase command schedule

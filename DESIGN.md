@@ -171,6 +171,10 @@ stay silent across subsequent game loads.
 
 The SDRAM controller interleaves console and host ACT commands at phases
 0 and 4 of eight clocks. CAS follows two clocks later with auto-precharge.
+The inverted SDRAM clock samples READ on the falling edge of `fclk`.
+With CL2, the controller captures DQ on the third rising edge after issuing
+READ (phase 5 for the console, phase 1 for the host). The next rising
+edge transfers the word to the client and signals completion.
 At phase 2 the controller registers the early and forced refresh
 thresholds. It reserves a quiet host slot before a possible REF. At
 phase 0 a pending console request takes priority over an early REF,

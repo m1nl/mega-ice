@@ -476,8 +476,9 @@ module chip_tb;
         restarted = 1;
         $display("Resetting console with an outstanding request at tick %0d", cycles);
       end
-      #1 clk = 1;
-      #1 clk = 0;
+      // Match the SDRAM model's 182-tick period used by boot and memory.
+      #91 clk = 1;
+      #91 clk = 0;
     end
     if (external_rom) begin
       $display("DMA samples=%0d early_misses=%0d FIFO words=%0d deferred=%0d blocked=%0d", samples, early_misses,
