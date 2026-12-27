@@ -13,7 +13,8 @@ module boot_tb;
       .clk_mclk   (m),
       .clk_hclk   (m),
       .clk_uclk   (m),
-      .pll_lock   (!reset),
+      .pll1_lock  (!reset),
+      .pll2_lock  (!reset),
       .sdram_ready(ready),
       .rst_sdram_n(rst_sdram_n),
       .rst_mclk_n (rst_mclk_n),
@@ -22,8 +23,10 @@ module boot_tb;
       .rst_uclk_n (rst_uclk_n)
   );
   wire [23:0] addr;
-  wire [15:0] data, q, dq;
-  wire [1:0] we, ba, dqm;
+  wire [31:0] data, q;
+  wire [15:0] dq;
+  wire [ 3:0] we;
+  wire [1:0] ba, dqm;
   wire [ 3:0] cmd;
   wire [12:0] a;
   wire loading, abort_load, fm_port0, rv_valid;
@@ -31,8 +34,9 @@ module boot_tb;
   wire [23:0] rv_addr;
   wire [31:0] wd, rv_q;
   wire [3:0] be;
-  wire cs, sck, mosi, sd_clk;
-  reg     [ 7:0] image       [0:262143];
+  wire cs, sck, mosi, sd_clk, boot_error;
+  reg            drop_write = 0;
+  reg     [ 7:0] image          [0:262143];
   reg     [31:0] command = 0;
   integer        nbits = 0;
   always @(posedge sck or posedge cs) begin
@@ -67,6 +71,7 @@ module boot_tb;
       .rv_wstrb      (be),
       .rv_wdata      (wd),
       .rv_rdata      (rv_q),
+      .boot_error    (boot_error),
       .flash_spi_cs_n(cs),
       .flash_spi_clk (sck),
       .flash_spi_miso(miso),
@@ -97,7 +102,7 @@ module boot_tb;
       .q         (q)
   );
   md_sdram #(
-      .POWERUP(20)
+      .POWERUP(22000)
   ) ctrl (
       .clk      (f),
       .reset    (!rst_sdram_n),
@@ -128,19 +133,42 @@ module boot_tb;
       .cmd(cmd),
       .a  (a),
       .ba (ba),
-      .dqm(dqm),
+      .dqm(drop_write && cmd == 4'b0100 ? 2'b11 : dqm),
       .dq (dq)
   );
-  // Flash pulses valid, but each active byte lane and the address must
-  // stay stable until acknowledgement. Read cycles have no write data.
-  wire [15:0] write_bytes = data & {{8{we[1]}}, {8{we[0]}}};
-  reg  [41:0] held;
+  // The loader holds the SPI word while waiting for the host, including
+  // the readback. Count completed writes independently of the SPI stream.
+  integer boot_words = 0;
+  reg     verified = 0;
+  always @(posedge m) begin
+    if (serv_reset) begin
+      boot_words <= 0;
+      verified   <= 0;
+    end else if (!io.flash_loaded) begin
+      if (host.busy && !rv_valid) $fatal(1, "boot request dropped before ack");
+      if (rv_valid && (sck || cs)) $fatal(1, "SPI not paused during boot request");
+      if (rv_ready) begin
+        if (!rv_valid) $fatal(1, "missing boot request at ack");
+        if (be == 4'hf) begin
+          if (rv_addr != 4 * boot_words || nbits != 32 * (boot_words + 2))
+            $fatal(1, "wrong boot write address or SPI byte count");
+          boot_words <= boot_words + 1;
+        end else begin
+          if (be != 0 || rv_addr != 0 || boot_words != 1 || verified) $fatal(1, "unexpected boot readback");
+          verified <= 1;
+        end
+      end
+    end
+  end
+  // Read cycles have no write data.
+  wire [31:0] write_bytes = data & {{8{we[3]}}, {8{we[2]}}, {8{we[1]}}, {8{we[0]}}};
+  reg  [59:0] held;
   reg         prev_req = 0;
   // Each modeled bank has 1024 rows of 512 words. Check the full
   // request address as well, since the model omits the upper row bits.
   localparam integer WRAM_BASE  = 2 * 1024 * 512;
   localparam integer WRAM_WORDS = 32768;
-  integer       wram_writes = 0;
+  integer       wram_halfwords = 0;
   integer       cart_bytes = 0;
   time          clear_start;
   reg     [7:0] last_config = 0;
@@ -154,20 +182,20 @@ module boot_tb;
     end
     prev_req <= req;
     if (prev_req != req) held <= {addr, write_bytes, we};
-    else if (host.state != 0 && held !== {addr, write_bytes, we})
+    else if (host.busy && held !== {addr, write_bytes, we})
       $fatal(1, "boot payload changed from %h to %h before ack", held, {addr, write_bytes, we});
     if (loading && !was_loading) cart_bytes <= 0;
     if (prev_req != req && addr[23:22] == 2'b00) begin
       if (!loading || run || addr[21:0] >= 770) $fatal(1, "bad cartridge access at %h", addr);
-      cart_bytes <= cart_bytes + we[0] + we[1];
+      cart_bytes <= cart_bytes + we[0] + we[1] + we[2] + we[3];
     end
     if (prev_req != req && addr[23:22] == 2'b10) begin
-      if (!loading || run || we !== 2'b11 || data !== 0 || addr[21:0] !== wram_writes % WRAM_WORDS)
+      if (!loading || run || we !== 4'hf || data !== 0 || addr[21:0] !== wram_halfwords % WRAM_WORDS)
         $fatal(1, "unexpected WRAM request at %h data %h mask %b", addr, data, we);
       if (addr[21:0] == 0) clear_start <= $time;
-      if (addr[21:0] == WRAM_WORDS - 1)
+      if (addr[21:0] == WRAM_WORDS - 2)
         $display("WRAM first to last write request in %0d SERV clocks", ($time - clear_start) / 912);
-      wram_writes <= wram_writes + 1;
+      wram_halfwords <= wram_halfwords + 2;
     end
   end
   // Capture the last 23 characters written to the status row. These
@@ -195,8 +223,25 @@ module boot_tb;
     for (i = bytes; i < 262144; i = i + 1) image[i] = 8'hff;
     repeat (20) @(negedge f);
     reset = 0;
-    if (!$test$plusargs("stream")) begin
-      // Restart while the very first flash byte is crossing to SDRAM.
+    if (!$test$plusargs("stream") && !$test$plusargs("cold")) begin
+      // Simulate a missed write to SDRAM containing the diagnostic loop.
+      model.mem[524288] = 16'h6f00;
+      model.mem[524289] = 16'h0000;
+      drop_write        = 1;
+      wait (boot_error || io.flash_loaded);
+      repeat (16) begin
+        @(negedge m);
+        if (!boot_error || io.flash_loaded || rv_valid || !cs || !verified)
+          $fatal(1, "missed reset vector write did not stop boot");
+      end
+      drop_write = 0;
+      s0_n       = 0;
+      repeat (16) @(negedge m);
+      if (!serv_reset || boot_error) $fatal(1, "S0 did not clear boot error");
+      s0_n = 1;
+      wait (!serv_reset);
+      $display("Missed reset vector write detected, S0 cleared error");
+      // Restart while the first flash word is crossing to SDRAM.
       wait (req && !ack);
       @(negedge m);
       s0_n = 0;
@@ -207,7 +252,8 @@ module boot_tb;
       wait (!serv_reset);
       $display("S0 during flash write preserved the SDRAM handshake");
     end
-    wait (io.flash_loaded);
+    wait (io.flash_loaded || boot_error);
+    if (boot_error || boot_words != 65536 || !verified || !cs) $fatal(1, "boot failed after %0d words", boot_words);
     for (i = 0; i < 131072; i = i + 1)
     if (model.mem[524288+i] !== {image[2*i], image[2*i+1]})
       $fatal(1, "flash mismatch at %h got %h expected %h", 2 * i, model.mem[524288+i], {image[2*i], image[2*i+1]});
@@ -223,7 +269,7 @@ module boot_tb;
         if (abort_load || cart_bytes !== 1540 || rom_mask !== 0 || fm_port0 !== (pass != 1))
           $fatal(1, "bad load %0d, bytes %0d mask %h FM mode %b", pass, cart_bytes, rom_mask, fm_port0);
         if (updates != pass + 1) $fatal(1, "bad progress update count %0d", updates);
-        if (wram_writes != WRAM_WORDS * (pass + 1)) $fatal(1, "incomplete WRAM clear");
+        if (wram_halfwords != WRAM_WORDS * (pass + 1)) $fatal(1, "incomplete WRAM clear");
         for (i = 0; i < WRAM_WORDS; i++)
         if (model.mem[WRAM_BASE+i] !== 0) $fatal(1, "dirty WRAM word %0d on load %0d", i, pass);
         if (model.mem[WRAM_BASE+WRAM_WORDS] !== 16'ha500 + pass) $fatal(1, "WRAM overrun");

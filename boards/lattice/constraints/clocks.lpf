@@ -16,18 +16,18 @@ BLOCK PATH FROM PORT "s0_n" ;
 BLOCK PATH FROM CELL "host/req" TO CELL "ram/sync_req[0]" ;
 BLOCK PATH FROM CELL "host/run" TO CELL "run_sync[0]" ;
 BLOCK PATH FROM CELL "ram/host_ack" TO CELL "host/ack_sync[0]" ;
-# Only asynchronous assertion crosses domains. Time each release chain locally.
+# PLL1 clients sample PLL2's SDRAM ready flag. Time each release chain locally.
 BLOCK PATH FROM CELL "ram/ready" TO CELL "resets/mclk_sync[*]" ;
 BLOCK PATH FROM CELL "ram/ready" TO CELL "resets/uclk_sync[*]" ;
 # Cartridge settings change only at commit, while the console is in reset.
 BLOCK PATH FROM CELL "iosys/fm_port0" ;
 BLOCK PATH FROM CELL "iosys/rom_mask[*]" ;
-# The payload is held until acknowledgement. The earliest capture is two
-# receiver periods later (18.62 ns and 93.33 ns). Match ram* to include
+# Each payload has at least two receiver periods before capture.
+# SERV samples host_q directly on rv_ready. Match ram* to include
 # packed address, bank and data registers outside the ram/ hierarchy.
-MAXDELAY FROM CELL "iosys/*" TO CELL "ram*" 15.000 NS ;
-MAXDELAY FROM CELL "host/*" TO CELL "ram*" 15.000 NS ;
-MAXDELAY FROM CELL "ram/host_q*" TO CELL "host/rv_q*" 40.000 NS ;
+MAXDELAY FROM CELL "iosys/*" TO CELL "ram*" 18.624 NS ;
+MAXDELAY FROM CELL "host/*" TO CELL "ram*" 18.624 NS ;
+MAXDELAY FROM CELL "ram/host_q*" TO CELL "iosys/*" 46.774 NS ;
 BLOCK PATH FROM CLKNET "uclk" TO CLKNET "mclk" ;
 BLOCK PATH FROM CLKNET "uclk" TO CLKNET "fclk" ;
 BLOCK PATH FROM CLKNET "mclk" TO CLKNET "hclk" ;

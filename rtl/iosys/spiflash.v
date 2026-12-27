@@ -2,10 +2,8 @@
 // MegaIce integration by Mateusz Nalewajski, 2026.
 // Integration assisted by OpenAI Codex.
 
-// Spi flash module with two functions,
-// 1. Inital program loading from flash
-// 2. Optional MMIO interface for R/W accesses to the flash
-// 
+// Read the firmware into SDRAM before handing SPI to the optional MMIO port.
+//
 // MMIO Registers:
 // 0x4000_0070: Byte reg. Write to initiate a byte transfer.
 //             The lowest byte is transfered over SPI.
@@ -17,44 +15,50 @@
 module spiflash #(
     parameter CLK_DIV = 2,
     parameter [23:0] ADDR = 1024*1024,
-    parameter LEN = 1024,
+    parameter LEN = 1024,       // Whole 32-bit words, length in bytes
+    parameter VERIFY_FIRST_WORD = 1,
     parameter ENABLE_MMIO = 0
 ) (
-    input clk,
-    input resetn,
+    input wire clk,
+    input wire resetn,
 
-    output ncs,         // chip select
-    input miso,         // master in slave out
-    output mosi,        // mster out slave in
-    output sck,         // spi clock
+    output wire ncs,
+    input wire miso,
+    output wire mosi,
+    output wire sck,
 
-    // program loading at ADDR for LEN bytes
-    input start,        // pulse to start loading from flash 
-    output reg busy,
-    output reg [7:0] dout,
-    output reg dout_strb,
+    // Hold each aligned SDRAM request until the host acknowledges completion.
+    output wire boot_valid,
+    output wire boot_write,
+    output wire [23:0] boot_addr,
+    output wire [31:0] boot_data,
+    input wire boot_ready,
+    input wire [31:0] boot_rdata,
+    output reg boot_done,
+    output reg boot_error,
 
     // RV MMIO interface
-    input             reg_byte_we,  // 1: write-read a byte 
-    input	      	  reg_word_we,	// 1: write-read a word
-    input             reg_ctrl_we,  // 1: write control register
-    input      [31:0] reg_di,
+    input wire reg_byte_we,
+    input wire reg_word_we,
+    input wire reg_ctrl_we,
+    input wire [31:0] reg_di,
     output wire [31:0] reg_do,
-    output            reg_wait
+    output wire reg_wait
 );
 
 localparam [3:0] INIT_SELECT = 4'd0,
                  INIT_FIRST  = 4'd1,
                  INIT_SECOND = 4'd2,
                  INIT_FINISH = 4'd3,
-                 INIT_GAP    = 4'd4,
-                 IDLE        = 4'd5,
-                 READ_CMD    = 4'd6,
-                 READ_DATA   = 4'd7,
-                 MMIO        = 4'd8;
+                 READ_SELECT = 4'd4,
+                 READ_CMD    = 4'd5,
+                 READ_DATA   = 4'd6,
+                 WRITE_WORD  = 4'd7,
+                 VERIFY_WORD = 4'd8,
+                 COMPLETE    = 4'd9,
+                 FAILED      = 4'd10;
 
 reg [3:0] state;
-reg load_pending;
 
 reg ncs_buf = 1'b1;
 assign ncs = ncs_buf;
@@ -63,7 +67,18 @@ wire [7:0] data_out;
 reg spi_start;
 wire spi_ready;
 
-reg [20:0] cnt;         // transfer byte count, max 2MB
+localparam WORD_BITS = LEN > 4 ? $clog2(LEN / 4) : 1;
+localparam [WORD_BITS-1:0] LAST_WORD = LEN / 4 - 1;
+reg [WORD_BITS-1:0] word_addr;
+reg [1:0] byte_idx;
+reg [23:0] shift;
+
+// SPI_Master holds byte four while SCK is idle. The first byte goes in
+// the low lane of the SERV word. md_host handles the SDRAM lane swap.
+assign boot_write = state == WRITE_WORD;
+assign boot_valid = boot_write || state == VERIFY_WORD;
+assign boot_addr = {{(22-WORD_BITS){1'b0}}, word_addr, 2'b00};
+assign boot_data = {data_out, shift};
 
 reg [31:0] mmio_rx;
 reg wait_buf = 1;
@@ -85,26 +100,23 @@ always @(posedge clk) begin
     if (~resetn) begin
         state <= INIT_SELECT;
         ncs_buf <= 1'b1;
-        load_pending <= 1'b0;
         spi_start <= 1'b0;
-        busy <= 1'b0;
-        dout_strb <= 1'b0;
+        boot_done <= 1'b0;
+        boot_error <= 1'b0;
         wait_buf <= 1'b1;
         reg_byte_we_r <= 1'b0;
         reg_word_we_r <= 1'b0;
         new_request <= 1'b0;
         active <= 1'b0;
-        cnt <= 0;
+        word_addr <= 0;
+        byte_idx <= 0;
     end else begin
         reg_byte_we_r <= reg_byte_we;
         reg_word_we_r <= reg_word_we;
-        if (start)
-            load_pending <= 1'b1;
 
         spi_start <= 0;
         wait_buf <= 1;
-        dout_strb <= 0;
-        case (state) 
+        case (state)
         INIT_SELECT: begin
             // A previous FPGA configuration read may have left the flash in
             // dual-I/O continuous read mode. Clock 16 ones on IO0 with /CS low.
@@ -123,48 +135,58 @@ always @(posedge clk) begin
         end
         INIT_FINISH: if (~spi_start && spi_ready) begin
             ncs_buf <= 1;
-            state <= INIT_GAP;
+            state <= READ_SELECT;
         end
-        INIT_GAP: state <= IDLE;
-        IDLE:
-            if (load_pending || start) begin
-                ncs_buf <= 0;
-                state <= READ_CMD;
-                cnt <= 0;
-                busy <= 1;
-                load_pending <= 0;
-            end
-        READ_CMD: if (~spi_start && spi_ready) begin // send READ (03h) command
-            cnt <= cnt + 1;
+        READ_SELECT: begin
+            ncs_buf <= 0;
+            data_in <= 8'h03;
             spi_start <= 1;
-            case (cnt[2:0])
-            3'd0: data_in <= 8'h03;
-            3'd1: data_in <= ADDR[23:16];
-            3'd2: data_in <= ADDR[15:8];
-            3'd3: data_in <= ADDR[7:0];
-            3'd4: begin
-                // start receiving first byte
-                state <= READ_DATA;
-                cnt <= 1;
-                data_in <= 0;
-            end
-            default: ;
-            endcase
+            state <= READ_CMD;
         end
-        READ_DATA: if (~spi_start && spi_ready) begin // read back LEN bytes
-            dout <= data_out;
-            dout_strb <= 1'b1;
-            if (cnt == LEN) begin
-                state <= ENABLE_MMIO ? MMIO : IDLE;
-                busy <= 0;
-                ncs_buf <= 1'b1;
-                cnt <= 0;
+        READ_CMD: if (!spi_start && spi_ready) begin
+            // Address MSB first, then clock in the first firmware byte.
+            case (byte_idx)
+                2'd0: data_in <= ADDR[23:16];
+                2'd1: data_in <= ADDR[15:8];
+                2'd2: data_in <= ADDR[7:0];
+                2'd3: begin
+                    data_in <= 0;
+                    state <= READ_DATA;
+                end
+            endcase
+            byte_idx <= byte_idx + 1'b1;
+            spi_start <= 1;
+        end
+        READ_DATA: if (!spi_start && spi_ready) begin
+            byte_idx <= byte_idx + 1'b1;
+            if (byte_idx == 3) begin
+                // Leave CS low and SCK idle until SDRAM is finished.
+                state <= WRITE_WORD;
             end else begin
-                cnt <= cnt + 21'd1;
+                shift <= {data_out, shift[23:8]};
                 spi_start <= 1;
             end
         end
-        MMIO: if (ENABLE_MMIO) begin
+        WRITE_WORD, VERIFY_WORD: if (boot_ready) begin
+            if (VERIFY_FIRST_WORD && boot_write && word_addr == 0) begin
+                // Reuse the held SPI word as the expected reset instruction.
+                state <= VERIFY_WORD;
+            end else if (state == VERIFY_WORD && boot_rdata != boot_data) begin
+                ncs_buf <= 1;
+                boot_error <= 1;
+                state <= FAILED;
+            end else if (word_addr == LAST_WORD) begin
+                ncs_buf <= 1;
+                boot_done <= 1;
+                state <= COMPLETE;
+            end else begin
+                word_addr <= word_addr + 1'b1;
+                spi_start <= 1;
+                state <= READ_DATA;
+            end
+        end
+        FAILED: ; // S0 resets the loader for another attempt.
+        COMPLETE: if (ENABLE_MMIO) begin
             if (new_request_t)
                 new_request <= 1;
             if (reg_ctrl_we)
@@ -177,19 +199,19 @@ always @(posedge clk) begin
                     spi_start <= 1;
                     active <= 1;
                     new_request <= 0;
-                end else if (reg_word_we && cnt != 21'd3) begin
-                    data_in <= reg_di[(cnt+1)*8 +: 8];
+                end else if (reg_word_we && byte_idx != 3) begin
+                    data_in <= reg_di[(byte_idx+1)*8 +: 8];
                     spi_start <= 1;
-                    cnt <= cnt + 21'd1;
+                    byte_idx <= byte_idx + 1'b1;
                 end else begin      // last byte is transmitted, let CPU continue
                     wait_buf <= 0;
-                    cnt <= 0;
+                    byte_idx <= 0;
                     active <= 0;
                 end
 
                 // receive
                 if (~new_request)
-                    mmio_rx[cnt*8 +: 8] <= data_out;
+                    mmio_rx[byte_idx*8 +: 8] <= data_out;
             end
         end
         default: state <= INIT_SELECT;

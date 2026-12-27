@@ -1,5 +1,5 @@
 module memory_tb;
-  reg f = 0, m = 0, reset = 1;
+  reg f = 0, m = 0, lock1 = 0, lock2 = 0;
   // The physical clock ratio sweeps through all 91 relative phases.
   always #91 f = ~f;
   always #456 m = ~m;
@@ -14,7 +14,8 @@ module memory_tb;
       .clk_mclk   (m),
       .clk_hclk   (h),
       .clk_uclk   (u),
-      .pll_lock   (!reset),
+      .pll1_lock  (lock1),
+      .pll2_lock  (lock2),
       .sdram_ready(ready),
       .rst_sdram_n(rst_sdram_n),
       .rst_mclk_n (rst_mclk_n),
@@ -23,19 +24,22 @@ module memory_tb;
       .rst_uclk_n (rst_uclk_n)
   );
   wire [3:0] clocks = {f, m, h, u};
+  wire [3:0] locks = {lock2, lock1, lock2, lock1};
   wire [3:0] clients = {rst_fclk_n, rst_mclk_n, rst_hclk_n, rst_uclk_n};
   for (genvar n = 0; n < 4; n++) begin : check_release
     integer edges = 0;
-    always @(posedge clocks[n]) begin
-      if (!ready) edges = 0;
+    always @(posedge clocks[n] or negedge locks[n]) begin
+      if (!locks[n] || !ready) edges = 0;
       else edges = edges + 1;
       #1;
-      if (clients[n] !== (ready && edges >= 3)) $fatal(1, "bad client reset %0d at edge %0d", n, edges);
+      if (clients[n] !== (edges >= 3)) $fatal(1, "bad client reset %0d at edge %0d", n, edges);
     end
   end
   wire [23:0] addr;
-  wire [15:0] data, q, dq, rd;
-  wire [1:0] we, ba, dqm;
+  wire [31:0] data, q;
+  wire [15:0] dq, rd;
+  wire [3:0] we;
+  wire [1:0] ba, dqm;
   wire [ 3:0] cmd;
   wire [12:0] a;
   reg loading = 0, abort_load = 0, rv_valid = 0;
@@ -106,10 +110,11 @@ module memory_tb;
   // Verify setup intervals independently of slot scheduling and refresh.
   reg req_prev = 0, ack_prev = 0;
   integer req_age = 0, ack_age = 0;
-  reg [41:0] issued;
+  reg [59:0] issued;
   always @(posedge f) begin
     req_prev <= req;
     if (req_prev != req) begin
+      if (addr[0] !== 0) $fatal(1, "unaligned host address");
       issued  <= {addr, data, we};
       req_age <= 1;
       // Check physical addresses before the small SDRAM model truncates
@@ -123,18 +128,19 @@ module memory_tb;
       if (issued !== {addr, data, we}) $fatal(1, "request payload changed before acknowledgement");
       req_age <= req_age + 1;
     end
-    if (ctrl.phase == 4 && ctrl.sync_req[1] != ack) begin
+    if (ctrl.phase == 3 && !ctrl.host_busy && ctrl.sync_req[1] != ack) begin
       if (req_age < 2 || req_prev != req || req == ack) $fatal(1, "early or duplicate host request");
     end
   end
-  reg was_running = 0;
+  // Allow two fclk edges for run_sync and one for the registered chipset reset.
+  reg [2:0] run_pipe = 0;
+  always @(posedge f) run_pipe <= {run_pipe[1:0], run};
   always @(posedge m) begin
-    if (serv_reset && (was_running || run)) $fatal(1, "SERV cleared settings before console stop");
-    was_running <= run;
-    ack_prev    <= ack;
+    if (serv_reset && (run || |run_pipe)) $fatal(1, "SERV cleared settings before console stop");
+    ack_prev <= ack;
     if (ack_prev != ack) ack_age <= 1;
-    else if (host.state != 0 && ack == req) ack_age <= ack_age + 1;
-    if (host.state != 0 && host.ack_sync[1] == req) begin
+    else if (host.busy && ack == req) ack_age <= ack_age + 1;
+    if (host.busy && host.ack_sync[1] == req) begin
       if (ack_age < 2 || ack_prev != ack || ack != req) $fatal(1, "early or stale response");
     end
   end
@@ -162,7 +168,8 @@ module memory_tb;
   endtask
   initial begin
     repeat (20) @(negedge f);
-    reset = 0;
+    lock1 = 1;
+    lock2 = 1;
     for (integer n = 1; n <= 3; n++) begin
       @(negedge f);
       if (rst_sdram_n !== (n == 3) || clients !== 0 || !serv_reset) $fatal(1, "bad PLL release");
@@ -220,7 +227,9 @@ module memory_tb;
     // Closed cartridge window must not issue any requests to the running game.
     rv(15, 32'hdeadbeef);
     rv(0, 0);
-    if (rv_q !== 0) $fatal(1, "cartridge accessible outside loading");
+    // The request monitor checks isolation. Verify the console still sees the original data.
+    access (0, 0, 'h1234);
+    access (1, 0, 'h5678);
     access ('h3ffffe, 0, 'h1234);
     access ('h3fffff, 0, 'h5678);
     access ('h200002, 0, 'h98ba);
@@ -277,17 +286,19 @@ module memory_tb;
     // Arrange for the final toggle to be high. Resetting the request to
     // zero at S0 would launch a spurious write into the live controller.
     rv_addr = 'h414;
-    if (!req) rv(3, 0);
+    if (req) rv(3, 0);
     fork
       rv(15, 32'h1234abcd);
       begin
-        wait (!req);
+        wait (req);
         @(negedge m);
         s0_n = 0;
         @(negedge m);
         s0_n = 1;
-        wait (serv_reset);
-        if (!req || !ack || run || host.state != host.IDLE) $fatal(1, "S0 interrupted a transfer");
+        wait (!run || serv_reset);
+        @(negedge m);
+        if (run || !serv_reset) $fatal(1, "S0 did not stop the console and reset SERV together");
+        if (!req || !ack || host.busy) $fatal(1, "S0 interrupted a transfer");
       end
     join
     wait (!serv_reset);
@@ -305,12 +316,34 @@ module memory_tb;
     if (rv_q !== 32'h1234abcd) $fatal(1, "bad data after S0");
     access (0, 0, 16'h1234);
     $display("S0 during word write, continuous refresh and post-restart readback passed");
-    // A real clock fault reaches clients only via the controller's ready.
-    reset = 1;
-    #1;
-    if (rst_sdram_n || !ready || clients !== 4'hf) $fatal(1, "PLL directly reset a client");
+    // Leave both toggles high so clearing either end on reset is observable.
+    if (!req) rv(0, 0);
+    // Drop each lock separately to check which clients reset immediately.
     @(negedge f);
-    if (ready || clients !== 0) $fatal(1, "missing reset after loss of ready");
+    lock1 = 0;
+    #1;
+    if (!rst_sdram_n || !ready || clients !== 4'b1010) $fatal(1, "wrong PLL1 reset domains");
+    @(negedge m);
+    lock1 = 1;
+    wait (clients == 4'hf);
+    if ({req, ack, host.ack_sync, ctrl.sync_req} !== 6'h3f) $fatal(1, "PLL1 cleared the handshake");
+    @(negedge f);
+    lock2 = 0;
+    #1;
+    if (rst_sdram_n || !ready || clients !== 4'b0101) $fatal(1, "wrong PLL2 reset domains");
+    @(negedge ready);
+    #1;
+    if (clients !== 4'b0101) $fatal(1, "ready asynchronously reset a client");
+    wait (clients == 0);
+    if ({req, ack, host.ack_sync, ctrl.sync_req} !== 6'h3f) $fatal(1, "PLL2 cleared the handshake");
+    lock2 = 1;
+    wait (!serv_reset && ready && clients == 4'hf);
+    repeat (16) begin
+      @(negedge f);
+      if (!req || !ack || cmd == 3) $fatal(1, "spurious request after PLL recovery");
+    end
+    rv(0, 0);
+    if (req || ack) $fatal(1, "missing transfer after PLL recovery");
     $display("SDRAM, loader and SERV passed");
     $finish;
   end

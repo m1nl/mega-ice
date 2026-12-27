@@ -88,7 +88,7 @@ module SPI_Master
 
 
   // Purpose: Generate SPI Clock correct number of times when DV pulse comes
-  always @(posedge i_Clk or negedge i_Rst_L)
+  always @(posedge i_Clk)
   begin
     if (~i_Rst_L)
     begin
@@ -141,12 +141,12 @@ module SPI_Master
       
       
     end // else: !if(~i_Rst_L)
-  end // always @ (posedge i_Clk or negedge i_Rst_L)
+  end // always @ (posedge i_Clk)
 
 
   // Purpose: Register i_TX_Byte when Data Valid is pulsed.
   // Keeps local storage of byte in case higher level module changes the data
-  always @(posedge i_Clk or negedge i_Rst_L)
+  always @(posedge i_Clk)
   begin
     if (~i_Rst_L)
     begin
@@ -161,12 +161,12 @@ module SPI_Master
           r_TX_Byte <= i_TX_Byte;
         end
       end // else: !if(~i_Rst_L)
-  end // always @ (posedge i_Clk or negedge i_Rst_L)
+  end // always @ (posedge i_Clk)
 
 
   // Purpose: Generate MOSI data
   // Works with both CPHA=0 and CPHA=1
-  always @(posedge i_Clk or negedge i_Rst_L)
+  always @(posedge i_Clk)
   begin
     if (~i_Rst_L)
     begin
@@ -196,7 +196,7 @@ module SPI_Master
 
 
   // Purpose: Read in MISO data.
-  always @(posedge i_Clk or negedge i_Rst_L)
+  always @(posedge i_Clk)
   begin
     if (~i_Rst_L)
     begin
@@ -228,7 +228,7 @@ module SPI_Master
   
   
   // Purpose: Add clock delay to signals for alignment.
-  always @(posedge i_Clk or negedge i_Rst_L)
+  always @(posedge i_Clk)
   begin
     if (~i_Rst_L)
     begin
@@ -238,7 +238,7 @@ module SPI_Master
       begin
         o_SPI_Clk <= r_SPI_Clk;
       end // else: !if(~i_Rst_L)
-  end // always @ (posedge i_Clk or negedge i_Rst_L)
+  end // always @ (posedge i_Clk)
   
 
 endmodule // SPI_Master

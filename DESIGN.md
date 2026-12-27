@@ -18,7 +18,16 @@ the 72×14 pixels into 126 bytes of the existing display RAM.
 
 At boot, the FPGA copies 256 KiB from SPI flash offset **0x500000**
 into SDRAM for SERV. The firmware Makefile checks the binary against
-this limit (`FIRMWARE_SIZE=262144`).
+this limit (`FIRMWARE_SIZE=262144`). The loader issues one SPI READ,
+pauses SCK with CS low after every four bytes and waits for each aligned
+32-bit write to complete. It releases SERV after the write at `0x3FFFC`.
+
+With `VERIFY_FIRST_WORD` enabled (the default), the loader reads back
+address zero immediately after the first write. It compares the result
+with the word still held by the SPI reader. A mismatch leaves SERV in
+reset and lights RUN and LOAD together (LEDs 2 and 1) until S0 retries
+the copy. This check covers the first SDRAM word only. It cannot detect
+incorrect data received from SPI and written faithfully to SDRAM.
 
 The Mega Drive loader accepts raw `.bin`, `.md` and `.gen` files
 case-insensitively. The size must be even and between 2 bytes and
@@ -31,8 +40,9 @@ bank 0. FatFs reads directly into `0x00800000 + file offset` in chunks
 of up to 64 KiB. Firmware reads the product ID from the mapped header
 and pads the final half-word in place. The bottom menu row shows loaded
 and total KiB plus a 16-cell progress bar, updated once per chunk.
-Outside loading, accesses to `0x00800000–0x00FFFFFF` return zero on reads
-and discard writes. The console has exclusive access to bank 0.
+Outside loading, the bridge acknowledges accesses to `0x00800000–0x00FFFFFF`
+without issuing SDRAM requests. It discards writes and returns unspecified
+data on reads. The console has exclusive access to bank 0.
 
 After a successful file close, SERV writes 16,384 zero words of 32 bits
 each to `0x400000–0x40FFFF` before committing the load. During loading,
@@ -171,12 +181,27 @@ stay silent across subsequent game loads.
 | 2 | SERV during loading, console while running | 64 KiB 68000 work RAM |
 | 3 | unused | Available for expansion |
 
-The SDRAM controller interleaves console and host ACT commands at phases
-0 and 4 of eight clocks. CAS follows two clocks later with auto-precharge.
-The inverted SDRAM clock samples READ on the falling edge of `fclk`.
-With CL2, the controller captures DQ on the third rising edge after issuing
-READ (phase 5 for the console, phase 1 for the host). The next rising
-edge transfers the word to the client and signals completion.
+The x16 SDRAM runs at burst length one and CAS latency two. The inverted
+SDRAM clock samples commands on the falling edge of `fclk`. The controller
+captures DQ on the third rising edge after issuing each READ.
+
+| Phase | Console (16 bits) | Host (32 bits) |
+|---|---|---|
+| 0 | ACT or refresh | |
+| 1 | | Capture low halfword |
+| 2 | READ | Capture high halfword |
+| 3 | | Acknowledge previous word or issue ACT |
+| 4 | WRITE with auto-precharge | |
+| 5 | Capture read data and precharge the console bank | |
+| 6 | Signal completion | READ or WRITE even column |
+| 7 | | READ or WRITE odd column with auto-precharge |
+
+Console writes wait until phase 4 for the previous host read to release
+DQ. Console reads leave the row open until phase 5 to meet the minimum
+active time. Each host access uses two consecutive column commands in
+one row. For partial stores, DQM masks inactive bytes on both writes,
+even when one halfword has no enabled bytes.
+
 At phase 2 the controller registers the early and forced refresh
 thresholds. It reserves a quiet host slot before a possible REF. At
 phase 0 a pending console request takes priority over an early REF,
@@ -268,19 +293,22 @@ phase 0 can be accepted at the next edge. The console can consume the read
 result on the first edge after `done` rises. Neither transfer has an extra
 cycle guaranteed by the eight-clock slot schedule.
 
-Only the SDRAM reset synchronizer uses the two PLL lock outputs.
-After both lock, three `fclk` edges release the controller to perform
-power-up initialization. Its registered `ready` output releases the
-console, SERV bridge, HDMI (including menu rendering) and USB through
-separate three-stage synchronizers in their own clock domains. Loss
-of lock restarts the controller and dropping `ready` resets its clients.
+Loss of PLL1 lock asynchronously resets the SERV bridge and USB reset
+chains. Loss of PLL2 lock does the same for SDRAM, the console and HDMI.
+PLL1 also supplies the reference clock for PLL2. After PLL2 locks, three
+`fclk` edges release the SDRAM controller to perform initialization.
+Each client samples the controller's registered `ready` on its own rising
+clock edge. A low sample clears its reset chain. Three consecutive high
+samples release the client.
 
 S0 and cartridge reloads leave SDRAM refresh, HDMI and USB running.
 On S0 the bridge finishes the current transfer, including both halves
 of a 32-bit access, and retains the request toggle. Clearing just that
-toggle could generate an extra SDRAM transaction. The bridge drops
-`run` at least one SERV clock before resetting SERV so that the console
-stops before the cartridge settings clear.
+toggle could generate an extra SDRAM transaction. The bridge drops `run`
+and asserts `serv_reset` on the same `mclk` edge. The console blocks new
+requests after two `fclk` synchronizer stages and asserts chipset reset
+one `fclk` edge later. SERV clears the cartridge settings synchronously
+on the next `mclk` edge.
 
 The USB host latches each player's buttons on `uclk`. SERV and the console
 sample those levels directly on `mclk` and `fclk`. These paths are excluded
@@ -300,20 +328,22 @@ and a separate SDRAM bank select. Check the single-cycle paths from
 after routing.
 
 SERV and the flash loader use `mclk`. The bridge allows one outstanding
-16-bit transfer. The host toggles its request and the controller toggles
-its acknowledgement on completion. Both controls pass through two
-receiver registers. SERV holds address, write strobes and active data
-until ready. Flash holds each byte between strobes. The bridge uses the
+aligned 32-bit request. The host toggles its request once and the controller
+toggles its acknowledgement after both halfwords. Both toggles and their
+two-stage synchronizers start at zero at configuration. Runtime resets
+leave them alone. Both SERV and the flash loader hold the request,
+address, write strobes and active data until ready. The bridge uses the
 same byte wiring for all three banks. Within each 16-bit SDRAM word,
 the byte at the even SERV address occupies bits 15–8 and the odd byte
 occupies bits 7–0. The write enables follow the same wiring. Reads reverse
 the mapping so SERV sees little-endian data and the console reads big-endian
 words. The SERV address supplies the cartridge offset on every transfer.
 
-The earliest payload capture is two receiver periods after the first
-synchronizer sample. The LPF and SDC use a 15 ns maximum delay toward
-SDRAM and 40 ns on the return, inside the 18.62 ns and 93.33 ns minimum
-windows. The request, acknowledgement and run synchronizer inputs and
+The SDRAM controller holds the assembled word in `host_q` until the next
+host transfer. SERV samples the byte-swapped word directly when `rv_ready`
+is high, one `mclk` edge after the bridge accepts the synchronized acknowledgement.
+The LPF and SDC limit the request path to 18.624 ns and the return path from
+`host_q` to SERV to 46.774 ns. The request, acknowledgement and run synchronizer inputs and
 asynchronous reset inputs are exempted between these domains. Inspect
 the mailbox preferences in TRACE after changing either the bridge or the host.
 
@@ -363,7 +393,7 @@ Individual Make targets can be run separately.
 | `rom-dma` | Optional local ROM run with VDP DMA checks at the FIFO. Supply a raw, even-length image up to 8 MiB |
 | `video` | Every pixel in both 960×720 modes, sidebars, menu coordinates, repeating stereo DAC slots and HDMI packet recovery at 256 possible restart positions |
 | `loader` | Extensions, mapped file offsets, progress, all six FM IDs, ROM mask boundaries, sector and chunk boundaries, size limits, tail padding, short reads and errors |
-| `boot` | S0 during the first SPI flash write, firmware through SPI flash pins, byte-for-byte SDRAM verification, SERV core ID read and first SD clock |
+| `boot` | Missed first word and S0 recovery, S0 during a write, 65,536 acknowledged flash words, byte-for-byte SDRAM verification, SERV core ID read and first SD clock |
 | `stream` | Runs `boot`, then loads BIN, MD and GEN from a simulated FAT12 card and checks all WRAM writes, ROM data, menu writes and the timing of mask and FM mode changes |
 
 The chip simulation converts T80pa to Verilog with GHDL. It suppresses

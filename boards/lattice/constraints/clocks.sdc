@@ -23,11 +23,11 @@ set_false_path -from [get_cells {ram.host_ack}] -to [get_cells {host.ack_sync[0]
 # Cartridge settings change only at commit, while the console is in reset.
 set_false_path -from [get_cells {iosys.fm_port0}] -to [get_clocks {fclk}]
 set_false_path -from [get_cells {iosys.rom_mask[*]}] -to [get_clocks {fclk}]
-# Within rst_sync, ram.ready drives only asynchronous reset inputs. Diamond
-# checks that arc after mapping, so the reset exception is in clocks.lpf.
-set_max_delay 15.0 -from [get_cells {iosys.*}] -to [get_cells {ram.*}]
-set_max_delay 15.0 -from [get_cells {host.*}] -to [get_cells {ram.*}]
-set_max_delay 40.0 -from [get_cells {ram.host_q*}] -to [get_cells {host.rv_q*}]
+# SERV samples SDRAM ready across PLLs. USB and HDMI are in separate clock groups.
+set_false_path -from [get_cells {ram.ready}] -to [get_cells {resets.mclk_sync[*]}]
+set_max_delay 18.624 -from [get_cells {iosys.*}] -to [get_cells {ram.*}]
+set_max_delay 18.624 -from [get_cells {host.*}] -to [get_cells {ram.*}]
+set_max_delay 46.774 -from [get_cells {ram.host_q*}] -to [get_cells {iosys.*}]
 # The SNESTang serializer acquires phase through a toggle synchronizer.
 set_false_path -to [get_cells {video.encoder.serializer.pixel_toggle_sync[0]}]
 set_multicycle_path 2 -setup -end -from [get_cells {video.encoder.tmds_gen*.tmds_channel.*}] -to [get_cells {video.encoder.serializer.g_ser*.shift*}]

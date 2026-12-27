@@ -43,8 +43,13 @@ module chip_tb;
   reg     [39:0] held_payload;
   reg     [22:0] previous_addr;
   reg            outstanding = 0;
+  reg            prev_reload = 0;
   always @(posedge clk) begin
-    if (dut.memory_reset !== (dut.chip_reset || released_edges < 3))
+    // A reload stops requests immediately and resets the chipset one clock later.
+    if (reload && dut.chip_reset) $fatal(1, "unregistered chipset reset");
+    if (prev_reload && !dut.chip_reset) $fatal(1, "missing chipset reset after reload");
+    prev_reload <= reload;
+    if (dut.memory_reset !== (dut.reset || dut.chip_reset || released_edges < 3))
       $fatal(1, "wrong memory reset at edge %0d after chipset release", released_edges);
     if (dut.memory_reset && !dut.board.memory_wait) $fatal(1, "missing wait during memory reset");
     if (was_held && (req || late || dut.last_access_valid || dut.prev_write || {dut.req_addr, data, we} !== held_payload))
@@ -93,8 +98,8 @@ module chip_tb;
       .rdata    (result),
       .host_req (1'b0),
       .host_addr(24'd0),
-      .host_data(16'd0),
-      .host_we  (2'd0),
+      .host_data(32'd0),
+      .host_we  (4'd0),
       .dq       (dq),
       .a        (a),
       .ba       (ba),

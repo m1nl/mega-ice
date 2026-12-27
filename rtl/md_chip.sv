@@ -46,7 +46,7 @@ module md_chip #(
       startup      <= startup + 1'b1;
       initializing <= ~&startup;
     end
-  wire       chip_reset = reset || initializing;
+  wire       chip_reset = initializing;
   // Hold the console request interface for three more fclk edges after
   // initializing falls. Reset assertion and the shift chain stay at 1x.
   reg  [2:0] memory_hold = 3'b111;

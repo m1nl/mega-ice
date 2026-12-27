@@ -47,6 +47,7 @@ module iosys_serv #(
     input  [31:0] rv_rdata,         // 32-bit read data
 
     // SPI flash
+    output wire boot_error,         // first SDRAM word differs from flash
     output flash_spi_cs_n,          // chip select
     input  flash_spi_miso,          // master in slave out
     output flash_spi_mosi,          // mster out slave in
@@ -71,75 +72,17 @@ module iosys_serv #(
 /* verilator lint_off WIDTHTRUNC */
 
 localparam FIRMWARE_SIZE = 256 * 1024;
-localparam FLASH_ADDR_BITS = $clog2(FIRMWARE_SIZE);
 
-reg flash_loaded;
-reg flash_loading;
-
-// Pre-increment the 18-bit byte address so the first strobe writes address zero.
-reg [FLASH_ADDR_BITS-1:0] flash_addr = {FLASH_ADDR_BITS{1'b1}};
-
-reg flash_start;
-wire [7:0] flash_dout;
-wire flash_out_strb;
-
-assign flash_spi_hold_n = 1;
-assign flash_spi_wp_n = 1;      // disable write protection
-
-reg [7:0] flash_d;
-reg [3:0] flash_wstrb;
-reg flash_wr;
-
+wire flash_loaded;
+wire boot_valid;
+wire boot_write;
+wire [23:0] boot_addr;
+wire [31:0] boot_data;
 wire [31:0] spiflash_reg_do;
 wire spiflash_reg_wait;
 
-wire [FLASH_ADDR_BITS-1:0] flash_next_addr = flash_addr + 1'b1;
-
-always @(posedge clk, negedge resetn) begin
-    if (~resetn) begin
-        flash_loaded <= 0;
-        flash_loading <= 0;
-        flash_start <= 0;
-        flash_wr <= 0;
-        flash_d <= 0;
-        flash_wstrb <= 0;
-        flash_addr <= {FLASH_ADDR_BITS{1'b1}};
-
-    end else begin
-        flash_start <= 0;
-        flash_wr <= 0;
-
-        if (~flash_loaded && ~flash_loading) begin
-            // start loading
-            flash_start <= 1;
-            flash_loading <= 1;
-        end
-
-        if (flash_loading) begin
-            // Reset and the final byte share the same address. The byte
-            // enables stay zero until the first strobe and hold through ack.
-            if (flash_addr == FIRMWARE_SIZE-1 && (|flash_wstrb) && rv_ready) begin
-                flash_loading <= 0;
-                flash_loaded <= 1;
-            end
-            if (flash_out_strb) begin
-                flash_addr <= flash_next_addr;
-                flash_d <= flash_dout;
-                flash_wr <= 1;
-
-                case (flash_next_addr[1:0])
-                2'b00: flash_wstrb <= 4'b0001;
-                2'b01: flash_wstrb <= 4'b0010;
-                2'b10: flash_wstrb <= 4'b0100;
-                2'b11: flash_wstrb <= 4'b1000;
-                endcase
-
-                // The last flash_wr pulse must reach SDRAM before handing
-                // the bus to SERV. The SPI source emits single-cycle strobes.
-            end
-        end
-    end
-end
+assign flash_spi_hold_n = 1;
+assign flash_spi_wp_n = 1;
 
 // SERV softcore
 wire mem_valid;
@@ -315,7 +258,7 @@ reg overlay_buf = 1;
 
 assign overlay = overlay_buf;
 
-always @(posedge clk, negedge resetn) begin
+always @(posedge clk) begin
     if (~resetn) begin
         overlay_buf <= 1;
     end else begin
@@ -377,7 +320,7 @@ simplespimaster simplespi (
 // Cartridge control at 0x4000_0030.
 // Bit 0 starts loading and bit 1 aborts. Clearing both on a write that
 // includes the second byte commits the FM mode (bit 2) and ROM mask (14:8).
-always @(posedge clk, negedge resetn) begin
+always @(posedge clk) begin
     if (~resetn) begin
         rom_loading <= 1'b0;
         abort_load <= 1'b0;
@@ -407,7 +350,10 @@ spiflash #(
     .ncs(flash_spi_cs_n), .miso(flash_spi_miso), .mosi(flash_spi_mosi),
     .sck(flash_spi_clk),
 
-    .start(flash_start), .dout(flash_dout), .dout_strb(flash_out_strb), .busy(),
+    .boot_valid(boot_valid), .boot_write(boot_write),
+    .boot_addr(boot_addr), .boot_data(boot_data),
+    .boot_ready(rv_ready), .boot_rdata(rv_rdata),
+    .boot_done(flash_loaded), .boot_error(boot_error),
 
     .reg_byte_we(spiflash_reg_byte_sel ? ext_wstrb[0] : 1'b0),
     .reg_word_we(spiflash_reg_word_sel ? ext_wstrb[0] : 1'b0),
@@ -415,11 +361,11 @@ spiflash #(
     .reg_di(ext_wdata), .reg_do(spiflash_reg_do), .reg_wait(spiflash_reg_wait)
 );
 
-// RV memory access
-assign rv_addr  = flash_loading ? {{(24-FLASH_ADDR_BITS){1'b0}}, flash_addr} : mem_addr[23:0];
-assign rv_wdata = flash_loading ? {flash_d, flash_d, flash_d, flash_d} : mem_wdata;
-assign rv_wstrb = flash_loading ? flash_wstrb : mem_wstrb;
-assign rv_valid = flash_loading ? flash_wr : mem_valid;
+// SERV stays in reset until the loader has received the final write ack.
+assign rv_addr  = flash_loaded ? mem_addr[23:0] : boot_addr;
+assign rv_wdata = flash_loaded ? mem_wdata : boot_data;
+assign rv_wstrb = flash_loaded ? mem_wstrb : {4{boot_write}};
+assign rv_valid = flash_loaded ? mem_valid : boot_valid;
 
 assign ram_rdata = rv_rdata;
 assign ram_ready = rv_ready;
@@ -427,7 +373,7 @@ assign ram_ready = rv_ready;
 // Time counter register
 reg [$clog2(FREQ/1000)-1:0] time_cnt;
 
-always @(posedge clk, negedge resetn) begin
+always @(posedge clk) begin
     if (~resetn) begin
         time_reg <= 0;
         time_cnt <= 0;

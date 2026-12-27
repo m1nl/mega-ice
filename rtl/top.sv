@@ -39,8 +39,8 @@ module top (
   // ---------------------------------------------------------------------------
   // Board clocks and reset sequencing
   // ---------------------------------------------------------------------------
-  // PLL1 supplies USB and SERV plus the reference for PLL2. Both PLLs
-  // must lock before SDRAM initialization can release the client resets.
+  // PLL1 supplies USB and SERV plus the reference for PLL2.
+  // PLL2 supplies the console, SDRAM and HDMI clocks.
   wire mclk, uclk, fclk, hclk, hclk5, refclk, lock1, lock2;
   ecp5_pll pll1 (
       .clkin  (sys_clk),
@@ -71,7 +71,8 @@ module top (
       .clk_mclk   (mclk),
       .clk_hclk   (hclk),
       .clk_uclk   (uclk),
-      .pll_lock   (lock1 && lock2),
+      .pll1_lock  (lock1),
+      .pll2_lock  (lock2),
       .sdram_ready(sdram_ready),
       .rst_sdram_n(rst_sdram_n),
       .rst_fclk_n (rst_fclk_n),
@@ -88,7 +89,7 @@ module top (
     if (!rst_fclk_n) run_sync <= 0;
     else run_sync <= {run_sync[0], run};
   wire running = run_sync[1];
-  wire loading;
+  wire loading, boot_error;
 
   // ---------------------------------------------------------------------------
   // USB gamepads and status LEDs
@@ -100,7 +101,8 @@ module top (
   reg  [1:0] pad_seen = 0;
   reg  [1:0] led_pwm = 0;
   always @(posedge hclk) if (audio_ce) led_pwm <= led_pwm + 1'b1;
-  assign led = {pad_seen[1], pad_seen[0], running, loading, sdram_ready} & {5{led_pwm == 0}};
+  // RUN and LOAD together indicate a failed firmware readback until S0.
+  assign led = {pad_seen[1], pad_seen[0], running || boot_error, loading || boot_error, sdram_ready} & {5{led_pwm == 0}};
 
   wire [1:0] usb_oe, usb_dp_out, usb_dm_out;
   wire [1:0] game_left, game_right, game_up, game_down;
@@ -224,6 +226,7 @@ module top (
       .rv_wdata        (rv_wdata),
       .rv_wstrb        (rv_we),
       .rv_rdata        (rv_q),
+      .boot_error      (boot_error),
       .flash_spi_cs_n  (flash_spi_cs_n),
       .flash_spi_miso  (flash_spi_miso),
       .flash_spi_mosi  (flash_spi_mosi),
@@ -253,8 +256,10 @@ module top (
   wire game_req, game_done;
   wire [23:0] host_addr;
   wire [22:0] game_addr;
-  wire [15:0] host_data, host_q, game_wdata, game_rdata;
-  wire [1:0] host_we, game_we;
+  wire [31:0] host_data, host_q;
+  wire [3:0] host_we;
+  wire [15:0] game_wdata, game_rdata;
+  wire [1:0] game_we;
   md_host host (
       .clk       (mclk),
       .reset     (!rst_mclk_n),
