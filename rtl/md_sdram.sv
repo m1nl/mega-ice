@@ -59,7 +59,7 @@ module md_sdram #(
   // ---------------------------------------------------------------------------
   reg [14:0] init_count = 0;
   reg [ 9:0] refresh_age = 0;
-  reg [ 2:0] phase = 0;
+  reg [ 7:0] phase = 8'b1;
   // Reserve the host slot one tick in advance. A VDP read may arrive
   // after this decision, so arbitrate again at the actual game slot.
   localparam integer REFRESH_DUE = REFRESH - 2;
@@ -69,15 +69,14 @@ module md_sdram #(
   wire       refresh_now = refresh_pending && (!req || refresh_force);
   (* ASYNC_REG="TRUE" *)reg  [1:0] sync_req = 0;
   reg  [1:0] write_byte_en;
-  reg  [8:0] latched_column;
   reg game_busy = 0, host_busy = 0;
 
   // Word address [23:22] selects an 8 MiB bank, [21:9] the row and
   // [8:0] the column. Bank 0 holds the cartridge, 1 holds SERV memory,
   // 2 holds WRAM and 3 is unused. The console can select only 0 or 2.
   wire [ 1:0] game_bank = {addr[22], 1'b0};
-  wire [15:0] host_half = phase[0] ? host_data[31:16] : host_data[15:0];
-  wire [ 1:0] host_mask = phase[0] ? host_we[3:2] : host_we[1:0];
+  wire [15:0] host_half = phase[7] ? host_data[31:16] : host_data[15:0];
+  wire [ 1:0] host_mask = phase[7] ? host_we[3:2] : host_we[1:0];
   // With the inverted SDRAM clock and CL2, capture three rising edges
   // after issuing READ. The client register takes the word one tick later.
   reg  [15:0] dq_in;
@@ -93,12 +92,12 @@ module md_sdram #(
     // Both clients hold write data through CAS. Clock data and tri-state
     // unconditionally so Diamond can pack both registers in each PIO.
     // The data register is ignored outside the selected write slot.
-    data     <= phase[1] ? host_half : wdata;
+    data     <= phase[4] ? wdata : host_half;
     dqm      <= 0;
     done     <= 0;
     if (reset) begin
       init_count       <= 0;
-      phase            <= 0;
+      phase            <= 8'b1;
       ready            <= 0;
       refresh_age      <= 0;
       refresh_pending  <= 0;
@@ -123,21 +122,21 @@ module md_sdram #(
         default: ;
       endcase
     end else begin
-      phase       <= phase + 1'b1;
+      phase       <= {phase[6:0], phase[7]};
       refresh_age <= refresh_age + 1'b1;
       // Start looking for an idle game slot ten slots before the forced
       // refresh. Recheck the live request at phase 0 to avoid delaying DMA.
-      if (phase == 2) begin
+      if (phase[2]) begin
         refresh_pending <= refresh_age >= REFRESH_DUE - 80;
         refresh_force   <= refresh_age >= REFRESH_DUE;
       end
-      if (phase == 6 && game_busy) begin
+      if (phase[6] && game_busy) begin
         rdata     <= dq_in;
         done      <= 1;
         game_busy <= 0;
       end
-      case (phase)
-        0: begin
+      unique case (1'b1)
+        phase[0]: begin
           // Skip the host ACT on each side of the all-bank REF.
           // This leaves at least eight clocks to either adjacent ACT.
           refresh_pending  <= 0;
@@ -146,22 +145,22 @@ module md_sdram #(
             command     <= REF;
             refresh_age <= 0;
           end else if (req) begin
-            game_busy      <= 1;
-            command        <= ACT;
-            ba             <= game_bank;
-            a              <= addr[21:9];
-            latched_column <= addr[8:0];
-            write_byte_en  <= we;
+            game_busy     <= 1;
+            command       <= ACT;
+            ba            <= game_bank;
+            a             <= addr[21:9];
+            write_byte_en <= we;
           end
         end
-        2: begin
+        phase[1]: ;
+        phase[2]: begin
           if (host_busy) host_q[15:0] <= dq_in;
           if (game_busy && !(|write_byte_en)) begin
             command <= READ;
-            a       <= {4'b0000, latched_column};
+            a       <= {4'b0000, addr[8:0]};
           end
         end
-        3: begin
+        phase[3]: begin
           // The synchronized request still differs from ack on completion.
           if (host_busy) begin
             host_q[31:16] <= dq_in;
@@ -174,28 +173,28 @@ module md_sdram #(
             a         <= host_addr[21:9];
           end
         end
-        4:
+        phase[4]:
         if (game_busy && |write_byte_en) begin
           // Wait for the previous host read to release DQ.
           command <= WRITE;
           ba      <= game_bank;
-          a       <= {4'b0010, latched_column};
+          a       <= {4'b0010, addr[8:0]};
           high_z  <= '0;
           dqm     <= ~write_byte_en;
         end
-        5:
+        phase[5]:
         if (game_busy && !(|write_byte_en)) begin
           // Meet tRAS and close only the game bank.
           command <= PRE;
           ba      <= game_bank;
           a[10]   <= 1'b0;
         end
-        6, 7:
+        phase[6], phase[7]:
         if (host_busy) begin
           // A10 (auto-precharge) and A0 are both set only on the second CAS.
           command <= |host_we ? WRITE : READ;
           ba      <= host_addr[23:22];
-          a       <= {2'b00, phase[0], 1'b0, host_addr[8:1], phase[0]};
+          a       <= {2'b00, phase[7], 1'b0, host_addr[8:1], phase[7]};
           // A fully masked half is still a WRITE, even when it closes the row.
           if (|host_we) begin
             high_z <= '0;

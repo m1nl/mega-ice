@@ -153,7 +153,7 @@ module chip_tb;
   always @(posedge clk) begin
     prev_sample <= sample;
     prev_en     <= fifo_en;
-    if (!dut.chip_reset && dut.vdp_dma && ctrl.phase == 0 && req && ctrl.refresh_pending && !ctrl.refresh_now)
+    if (!dut.chip_reset && dut.vdp_dma && ctrl.phase[0] && req && ctrl.refresh_pending && !ctrl.refresh_now)
       deferred <= deferred + 1;
     if (pending && |closed) begin
       for (integer i = 0; i < 4; i++) begin
@@ -298,7 +298,7 @@ module chip_tb;
   end
 `endif
   always @(posedge clk) begin
-    if (dut.vdp_dma && ctrl.phase == 0 && ctrl.refresh_now) begin
+    if (dut.vdp_dma && ctrl.phase[0] && ctrl.refresh_now) begin
       refreshes <= refreshes + 1;
       if (req) blocked <= blocked + 1;
     end

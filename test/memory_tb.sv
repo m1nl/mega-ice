@@ -112,6 +112,7 @@ module memory_tb;
   integer req_age = 0, ack_age = 0;
   reg [59:0] issued;
   always @(posedge f) begin
+    if ($isunknown(ctrl.phase) || !$onehot(ctrl.phase)) $fatal(1, "invalid SDRAM phase %b", ctrl.phase);
     req_prev <= req;
     if (req_prev != req) begin
       if (addr[0] !== 0) $fatal(1, "unaligned host address");
@@ -128,7 +129,7 @@ module memory_tb;
       if (issued !== {addr, data, we}) $fatal(1, "request payload changed before acknowledgement");
       req_age <= req_age + 1;
     end
-    if (ctrl.phase == 3 && !ctrl.host_busy && ctrl.sync_req[1] != ack) begin
+    if (ctrl.phase[3] && !ctrl.host_busy && ctrl.sync_req[1] != ack) begin
       if (req_age < 2 || req_prev != req || req == ack) $fatal(1, "early or duplicate host request");
     end
   end
@@ -264,7 +265,7 @@ module memory_tb;
     // the next game slot. Refresh has another ten slots of headroom.
     do @(negedge f); while (cmd !== 4'b0001);
     repeat (722) @(negedge f);
-    if (!ctrl.refresh_pending || ctrl.phase != 3) $fatal(1, "missing early refresh reservation");
+    if (!ctrl.refresh_pending || !ctrl.phase[3]) $fatal(1, "missing early refresh reservation");
     // Keep game slots full with back-to-back identical reads, including
     // the tick immediately after done, until the forced refresh.
     game = 1;
