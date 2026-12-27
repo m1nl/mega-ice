@@ -7,6 +7,9 @@ module md_host (
     input  wire        clk,
     input  wire        reset,
     input  wire        s0_n,
+    input  wire        s1_n,
+    input  wire        flash_loaded,
+    output reg         flash_reset = 1,
     output reg         serv_reset = 1,
     input  wire        loading,
     input  wire        abort_load,
@@ -48,18 +51,22 @@ module md_host (
   assign rv_q = {q[23:16], q[31:24], q[7:0], q[15:8]};
 
   // ---------------------------------------------------------------------------
-  // S0 restart
+  // S0 reloads firmware. S1 restarts SERV from the existing SDRAM image.
   // ---------------------------------------------------------------------------
   // Drain both halves before resetting SERV. Clearing req alone would look
   // like a new request to the still-running SDRAM controller. Drop run
   // with serv_reset. SERV clears its settings on the next mclk edge.
   (* ASYNC_REG="TRUE" *)reg  [1:0] s0_sync = 0;
-  reg        restart_pending = 0;
-  wire       restart = s0_sync[1] || restart_pending;
-  wire       stop = restart && !busy;
+  (* ASYNC_REG="TRUE" *)reg  [1:0] s1_sync = 0;
+  reg  [1:0] restart_pending = 0;
+  // SERV is already held in reset while the loader owns the bridge.
+  wire [1:0] restart = {s1_sync[1] && flash_loaded, s0_sync[1]} | restart_pending;
+  wire       stop = (|restart) && !busy;
   always @(posedge clk) begin
     s0_sync         <= {s0_sync[0], !s0_n};
-    restart_pending <= !reset && restart && busy;
+    s1_sync         <= {s1_sync[0], !s1_n};
+    restart_pending <= !reset && busy ? restart : 2'b0;
+    flash_reset     <= reset || (stop && restart[0]);
     serv_reset      <= reset || stop;
   end
 

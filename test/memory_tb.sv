@@ -8,7 +8,9 @@ module memory_tb;
   always #130 h = ~h;
   always #163 u = ~u;
   reg s0_n = 1;
+  reg s1_n = 1;
   wire rst_sdram_n, rst_mclk_n, rst_fclk_n, rst_hclk_n, rst_uclk_n, serv_reset;
+  wire flash_reset;
   rst_sync resets (
       .clk_fclk   (f),
       .clk_mclk   (m),
@@ -52,25 +54,28 @@ module memory_tb;
   reg  [15:0] gd;
   reg  [ 1:0] gw;
   md_host host (
-      .clk       (m),
-      .reset     (!rst_mclk_n),
-      .s0_n      (s0_n),
-      .serv_reset(serv_reset),
-      .loading   (loading),
-      .abort_load(abort_load),
-      .run       (run),
-      .rv_valid  (rv_valid),
-      .rv_addr   (rv_addr),
-      .rv_data   (wd),
-      .rv_we     (be),
-      .rv_ready  (rv_ready),
-      .rv_q      (rv_q),
-      .req       (req),
-      .addr      (addr),
-      .data      (data),
-      .we        (we),
-      .ack       (ack),
-      .q         (q)
+      .clk         (m),
+      .reset       (!rst_mclk_n),
+      .s0_n        (s0_n),
+      .s1_n        (s1_n),
+      .flash_loaded(1'b1),
+      .flash_reset (flash_reset),
+      .serv_reset  (serv_reset),
+      .loading     (loading),
+      .abort_load  (abort_load),
+      .run         (run),
+      .rv_valid    (rv_valid),
+      .rv_addr     (rv_addr),
+      .rv_data     (wd),
+      .rv_we       (be),
+      .rv_ready    (rv_ready),
+      .rv_q        (rv_q),
+      .req         (req),
+      .addr        (addr),
+      .data        (data),
+      .we          (we),
+      .ack         (ack),
+      .q           (q)
   );
   md_sdram #(
       .POWERUP(20)
@@ -298,7 +303,7 @@ module memory_tb;
         s0_n = 1;
         wait (!run || serv_reset);
         @(negedge m);
-        if (run || !serv_reset) $fatal(1, "S0 did not stop the console and reset SERV together");
+        if (run || !serv_reset || !flash_reset) $fatal(1, "S0 did not stop the console and reset SERV together");
         if (!req || !ack || host.busy) $fatal(1, "S0 interrupted a transfer");
       end
     join
@@ -317,6 +322,19 @@ module memory_tb;
     if (rv_q !== 32'h1234abcd) $fatal(1, "bad data after S0");
     access (0, 0, 16'h1234);
     $display("S0 during word write, continuous refresh and post-restart readback passed");
+    fork
+      rv(0, 0);
+      begin
+        wait (host.busy);
+        @(negedge m);
+        s1_n = 0;
+        @(negedge m);
+        s1_n = 1;
+        wait (serv_reset);
+        if (flash_reset || host.busy || req != ack) $fatal(1, "S1 interrupted a transfer or reset flash");
+      end
+    join
+    wait (!serv_reset);
     // Leave both toggles high so clearing either end on reset is observable.
     if (!req) rv(0, 0);
     // Drop each lock separately to check which clients reset immediately.

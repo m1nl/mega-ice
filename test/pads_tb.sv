@@ -8,8 +8,8 @@ module pads_tb;
   top dut ();
   reg hclk = 0, audio_ce = 0;
   always #7 hclk = ~hclk;
-  reg  [3:0] status = 0;
-  wire       ready = status[2], loading = status[1], running = status[0], boot_error = status[3];
+  reg  [2:0] status = 0;
+  wire       ready = status[2], loading = status[1], running = status[0];
   reg reset = 1, packet_start = 0, packet_valid = 0, port = 0, overlay = 0;
   wire       reset_n = !reset;
   reg  [7:0] data = 0;
@@ -119,11 +119,10 @@ module pads_tb;
     repeat (3) @(negedge uclk);
     @(negedge hclk);
     // Rotate each status indicator through an entire PWM cycle.
-    for (integer n = 0; n < 5; n++) begin
+    for (integer n = 0; n < 4; n++) begin
       status = n == 0 ? 0 : (1 << (n - 1));
       for (integer step = 0; step < 4; step++) begin
         expected = step == 0 ? {players[0], players[1], status[0], status[1], status[2]} : 5'b0;
-        if (step == 0 && status[3]) expected[2:1] = 2'b11;
         repeat (3) begin
           @(negedge hclk);
           if (dut.led !== expected) $fatal(1, "LEDs %b expected %b", dut.led, expected);
@@ -148,7 +147,6 @@ module pads_tb;
     force dut.loading = loading;
     force dut.running = running;
     force dut.overlay = overlay;
-    force dut.boot_error = boot_error;
     force dut.fclk = fclk;
     force dut.uclk = uclk;
     force dut.rst_uclk_n = reset_n;

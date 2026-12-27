@@ -16,7 +16,6 @@ module spiflash #(
     parameter CLK_DIV = 2,
     parameter [23:0] ADDR = 1024*1024,
     parameter LEN = 1024,       // Whole 32-bit words, length in bytes
-    parameter VERIFY_FIRST_WORD = 1,
     parameter ENABLE_MMIO = 0
 ) (
     input wire clk,
@@ -27,15 +26,12 @@ module spiflash #(
     output wire mosi,
     output wire sck,
 
-    // Hold each aligned SDRAM request until the host acknowledges completion.
+    // Hold each aligned SDRAM write until the host acknowledges completion.
     output wire boot_valid,
-    output wire boot_write,
     output wire [23:0] boot_addr,
     output wire [31:0] boot_data,
     input wire boot_ready,
-    input wire [31:0] boot_rdata,
     output reg boot_done,
-    output reg boot_error,
 
     // RV MMIO interface
     input wire reg_byte_we,
@@ -54,9 +50,7 @@ localparam [3:0] INIT_SELECT = 4'd0,
                  READ_CMD    = 4'd5,
                  READ_DATA   = 4'd6,
                  WRITE_WORD  = 4'd7,
-                 VERIFY_WORD = 4'd8,
-                 COMPLETE    = 4'd9,
-                 FAILED      = 4'd10;
+                 COMPLETE    = 4'd8;
 
 reg [3:0] state;
 
@@ -75,8 +69,7 @@ reg [23:0] shift;
 
 // SPI_Master holds byte four while SCK is idle. The first byte goes in
 // the low lane of the SERV word. md_host handles the SDRAM lane swap.
-assign boot_write = state == WRITE_WORD;
-assign boot_valid = boot_write || state == VERIFY_WORD;
+assign boot_valid = state == WRITE_WORD;
 assign boot_addr = {{(22-WORD_BITS){1'b0}}, word_addr, 2'b00};
 assign boot_data = {data_out, shift};
 
@@ -102,7 +95,6 @@ always @(posedge clk) begin
         ncs_buf <= 1'b1;
         spi_start <= 1'b0;
         boot_done <= 1'b0;
-        boot_error <= 1'b0;
         wait_buf <= 1'b1;
         reg_byte_we_r <= 1'b0;
         reg_word_we_r <= 1'b0;
@@ -167,15 +159,8 @@ always @(posedge clk) begin
                 spi_start <= 1;
             end
         end
-        WRITE_WORD, VERIFY_WORD: if (boot_ready) begin
-            if (VERIFY_FIRST_WORD && boot_write && word_addr == 0) begin
-                // Reuse the held SPI word as the expected reset instruction.
-                state <= VERIFY_WORD;
-            end else if (state == VERIFY_WORD && boot_rdata != boot_data) begin
-                ncs_buf <= 1;
-                boot_error <= 1;
-                state <= FAILED;
-            end else if (word_addr == LAST_WORD) begin
+        WRITE_WORD: if (boot_ready) begin
+            if (word_addr == LAST_WORD) begin
                 ncs_buf <= 1;
                 boot_done <= 1;
                 state <= COMPLETE;
@@ -185,7 +170,6 @@ always @(posedge clk) begin
                 state <= READ_DATA;
             end
         end
-        FAILED: ; // S0 resets the loader for another attempt.
         COMPLETE: if (ENABLE_MMIO) begin
             if (new_request_t)
                 new_request <= 1;

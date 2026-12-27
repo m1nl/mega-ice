@@ -7,7 +7,9 @@ module boot_tb;
   always #456 m = ~m;
   wire ready, run, rv_ready, req, ack;
   reg s0_n = 1;
+  reg s1_n = 1;
   wire rst_sdram_n, rst_mclk_n, rst_fclk_n, rst_hclk_n, rst_uclk_n, serv_reset;
+  wire flash_reset, flash_loaded;
   rst_sync resets (
       .clk_fclk   (f),
       .clk_mclk   (m),
@@ -34,9 +36,8 @@ module boot_tb;
   wire [23:0] rv_addr;
   wire [31:0] wd, rv_q;
   wire [3:0] be;
-  wire cs, sck, mosi, sd_clk, boot_error;
-  reg            drop_write = 0;
-  reg     [ 7:0] image          [0:262143];
+  wire cs, sck, mosi, sd_clk;
+  reg     [ 7:0] image       [0:262143];
   reg     [31:0] command = 0;
   integer        nbits = 0;
   always @(posedge sck or posedge cs) begin
@@ -56,6 +57,7 @@ module boot_tb;
       .clk           (m),
       .hclk          (m),
       .resetn        (!serv_reset),
+      .flash_resetn  (!flash_reset),
       .hresetn       (rst_hclk_n),
       .joy1          (12'd0),
       .joy2          (12'd0),
@@ -71,7 +73,7 @@ module boot_tb;
       .rv_wstrb      (be),
       .rv_wdata      (wd),
       .rv_rdata      (rv_q),
-      .boot_error    (boot_error),
+      .flash_loaded  (flash_loaded),
       .flash_spi_cs_n(cs),
       .flash_spi_clk (sck),
       .flash_spi_miso(miso),
@@ -81,25 +83,28 @@ module boot_tb;
       .uart_rx       (1'b1)
   );
   md_host host (
-      .clk       (m),
-      .reset     (!rst_mclk_n),
-      .s0_n      (s0_n),
-      .serv_reset(serv_reset),
-      .loading   (loading),
-      .abort_load(abort_load),
-      .run       (run),
-      .rv_valid  (rv_valid),
-      .rv_addr   (rv_addr),
-      .rv_data   (wd),
-      .rv_we     (be),
-      .rv_ready  (rv_ready),
-      .rv_q      (rv_q),
-      .req       (req),
-      .addr      (addr),
-      .data      (data),
-      .we        (we),
-      .ack       (ack),
-      .q         (q)
+      .clk         (m),
+      .reset       (!rst_mclk_n),
+      .s0_n        (s0_n),
+      .s1_n        (s1_n),
+      .flash_loaded(flash_loaded),
+      .flash_reset (flash_reset),
+      .serv_reset  (serv_reset),
+      .loading     (loading),
+      .abort_load  (abort_load),
+      .run         (run),
+      .rv_valid    (rv_valid),
+      .rv_addr     (rv_addr),
+      .rv_data     (wd),
+      .rv_we       (be),
+      .rv_ready    (rv_ready),
+      .rv_q        (rv_q),
+      .req         (req),
+      .addr        (addr),
+      .data        (data),
+      .we          (we),
+      .ack         (ack),
+      .q           (q)
   );
   md_sdram #(
       .POWERUP(22000)
@@ -133,30 +138,22 @@ module boot_tb;
       .cmd(cmd),
       .a  (a),
       .ba (ba),
-      .dqm(drop_write && cmd == 4'b0100 ? 2'b11 : dqm),
+      .dqm(dqm),
       .dq (dq)
   );
-  // The loader holds the SPI word while waiting for the host, including
-  // the readback. Count completed writes independently of the SPI stream.
+  // Count completed writes independently of the SPI stream.
   integer boot_words = 0;
-  reg     verified = 0;
   always @(posedge m) begin
-    if (serv_reset) begin
+    if (flash_reset) begin
       boot_words <= 0;
-      verified   <= 0;
-    end else if (!io.flash_loaded) begin
+    end else if (!flash_loaded) begin
       if (host.busy && !rv_valid) $fatal(1, "boot request dropped before ack");
       if (rv_valid && (sck || cs)) $fatal(1, "SPI not paused during boot request");
       if (rv_ready) begin
-        if (!rv_valid) $fatal(1, "missing boot request at ack");
-        if (be == 4'hf) begin
-          if (rv_addr != 4 * boot_words || nbits != 32 * (boot_words + 2))
-            $fatal(1, "wrong boot write address or SPI byte count");
-          boot_words <= boot_words + 1;
-        end else begin
-          if (be != 0 || rv_addr != 0 || boot_words != 1 || verified) $fatal(1, "unexpected boot readback");
-          verified <= 1;
-        end
+        if (!rv_valid || be !== 4'hf) $fatal(1, "expected full-word boot write at ack");
+        if (rv_addr != 4 * boot_words || nbits != 32 * (boot_words + 2))
+          $fatal(1, "wrong boot write address or SPI byte count");
+        boot_words <= boot_words + 1;
       end
     end
   end
@@ -224,36 +221,27 @@ module boot_tb;
     repeat (20) @(negedge f);
     reset = 0;
     if (!$test$plusargs("stream") && !$test$plusargs("cold")) begin
-      // Simulate a missed write to SDRAM containing the diagnostic loop.
-      model.mem[524288] = 16'h6f00;
-      model.mem[524289] = 16'h0000;
-      drop_write        = 1;
-      wait (boot_error || io.flash_loaded);
-      repeat (16) begin
-        @(negedge m);
-        if (!boot_error || io.flash_loaded || rv_valid || !cs || !verified)
-          $fatal(1, "missed reset vector write did not stop boot");
-      end
-      drop_write = 0;
-      s0_n       = 0;
-      repeat (16) @(negedge m);
-      if (!serv_reset || boot_error) $fatal(1, "S0 did not clear boot error");
-      s0_n = 1;
-      wait (!serv_reset);
-      $display("Missed reset vector write detected, S0 cleared error");
       // Restart while the first flash word is crossing to SDRAM.
       wait (req && !ack);
       @(negedge m);
       s0_n = 0;
       wait (serv_reset);
-      if (!req || !ack || !ready) $fatal(1, "lost flash write during S0");
+      if (!flash_reset || !req || !ack || !ready) $fatal(1, "lost flash write during S0");
       repeat (16) @(negedge m);
       s0_n = 1;
       wait (!serv_reset);
       $display("S0 during flash write preserved the SDRAM handshake");
+      wait (boot_words == 2);
+      @(negedge m);
+      s1_n = 0;
+      repeat (16) begin
+        @(negedge m);
+        if (flash_reset || serv_reset || cs) $fatal(1, "S1 interrupted flash copy");
+      end
+      s1_n = 1;
     end
-    wait (io.flash_loaded || boot_error);
-    if (boot_error || boot_words != 65536 || !verified || !cs) $fatal(1, "boot failed after %0d words", boot_words);
+    wait (flash_loaded);
+    if (boot_words != 65536 || !cs) $fatal(1, "boot failed after %0d words", boot_words);
     for (i = 0; i < 131072; i = i + 1)
     if (model.mem[524288+i] !== {image[2*i], image[2*i+1]})
       $fatal(1, "flash mismatch at %h got %h expected %h", 2 * i, model.mem[524288+i], {image[2*i], image[2*i+1]});
@@ -294,6 +282,24 @@ module boot_tb;
       $display("SERV FatFs BIN/MD/GEN reloads, WRAM clearing, OSD progress, ROM mask and FM control passed");
       $finish;
     end
+    if (!$test$plusargs("cold")) begin
+      // Restart during a SERV access and check the first fetch after release.
+      wait (host.busy && rv_addr != 0);
+      @(negedge m);
+      s1_n = 0;
+      wait (serv_reset);
+      repeat (16) begin
+        @(negedge m);
+        if (!serv_reset || flash_reset || !flash_loaded || !cs || sck || !ready || host.busy || req != ack)
+          $fatal(1, "S1 disrupted flash or SDRAM");
+      end
+      s1_n = 1;
+      wait (!serv_reset);
+      wait (rv_valid && rv_ready);
+      if (!flash_loaded || boot_words != 65536 || rv_addr != 0 || be != 0 || rv_q !== {image[3], image[2], image[1], image[0]})
+        $fatal(1, "bad reset vector fetch after S1 at %h data %h", rv_addr, rv_q);
+      $display("S1 restarted SERV from SDRAM without reloading flash");
+    end
     wait (io.id_reg_sel);
     if (io.ext_rdata !== 4) $fatal(1, "bad core id");
     @(posedge sd_clk);
@@ -303,7 +309,7 @@ module boot_tb;
   end
   initial begin
     repeat (36000000) @(posedge m);
-    $fatal(1, "SERV timeout flash=%b addr=%h", io.flash_loaded, rv_addr);
+    $fatal(1, "SERV timeout flash=%b addr=%h", flash_loaded, rv_addr);
   end
 endmodule
 // @formatter: verible

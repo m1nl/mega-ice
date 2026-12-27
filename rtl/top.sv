@@ -5,6 +5,7 @@
 module top (
     input  wire        sys_clk,
     input  wire        s0_n,
+    input  wire        s1_n,
     output wire        UART_TXD,
     output wire [ 4:0] led,
     output wire        sd_clk,
@@ -66,6 +67,7 @@ module top (
   );
   wire sdram_ready, run;
   wire rst_sdram_n, rst_fclk_n, rst_mclk_n, rst_hclk_n, rst_uclk_n, serv_reset;
+  wire flash_reset, flash_loaded;
   rst_sync resets (
       .clk_fclk   (fclk),
       .clk_mclk   (mclk),
@@ -89,7 +91,7 @@ module top (
     if (!rst_fclk_n) run_sync <= 0;
     else run_sync <= {run_sync[0], run};
   wire running = run_sync[1];
-  wire loading, boot_error;
+  wire loading;
 
   // ---------------------------------------------------------------------------
   // USB gamepads and status LEDs
@@ -101,8 +103,7 @@ module top (
   reg  [1:0] pad_seen = 0;
   reg  [1:0] led_pwm = 0;
   always @(posedge hclk) if (audio_ce) led_pwm <= led_pwm + 1'b1;
-  // RUN and LOAD together indicate a failed firmware readback until S0.
-  assign led = {pad_seen[1], pad_seen[0], running || boot_error, loading || boot_error, sdram_ready} & {5{led_pwm == 0}};
+  assign led = {pad_seen[1], pad_seen[0], running, loading, sdram_ready} & {5{led_pwm == 0}};
 
   wire [1:0] usb_oe, usb_dp_out, usb_dm_out;
   wire [1:0] game_left, game_right, game_up, game_down;
@@ -222,6 +223,7 @@ module top (
       .clk             (mclk),
       .hclk            (hclk),
       .resetn          (!serv_reset),
+      .flash_resetn    (!flash_reset),
       .hresetn         (rst_hclk_n),
       .overlay         (overlay),
       .overlay_x       (osd_x),
@@ -239,7 +241,7 @@ module top (
       .rv_wdata        (rv_wdata),
       .rv_wstrb        (rv_we),
       .rv_rdata        (rv_q),
-      .boot_error      (boot_error),
+      .flash_loaded    (flash_loaded),
       .flash_spi_cs_n  (flash_spi_cs_n),
       .flash_spi_miso  (flash_spi_miso),
       .flash_spi_mosi  (flash_spi_mosi),
@@ -274,25 +276,28 @@ module top (
   wire [15:0] game_wdata, game_rdata;
   wire [1:0] game_we;
   md_host host (
-      .clk       (mclk),
-      .reset     (!rst_mclk_n),
-      .s0_n      (s0_n),
-      .serv_reset(serv_reset),
-      .loading   (loading),
-      .abort_load(abort_load),
-      .run       (run),
-      .rv_valid  (rv_valid),
-      .rv_addr   (rv_addr),
-      .rv_data   (rv_wdata),
-      .rv_we     (rv_we),
-      .rv_ready  (rv_ready),
-      .rv_q      (rv_q),
-      .req       (host_req),
-      .addr      (host_addr),
-      .data      (host_data),
-      .we        (host_we),
-      .ack       (host_ack),
-      .q         (host_q)
+      .clk         (mclk),
+      .reset       (!rst_mclk_n),
+      .s0_n        (s0_n),
+      .s1_n        (s1_n),
+      .flash_loaded(flash_loaded),
+      .flash_reset (flash_reset),
+      .serv_reset  (serv_reset),
+      .loading     (loading),
+      .abort_load  (abort_load),
+      .run         (run),
+      .rv_valid    (rv_valid),
+      .rv_addr     (rv_addr),
+      .rv_data     (rv_wdata),
+      .rv_we       (rv_we),
+      .rv_ready    (rv_ready),
+      .rv_q        (rv_q),
+      .req         (host_req),
+      .addr        (host_addr),
+      .data        (host_data),
+      .we          (host_we),
+      .ack         (host_ack),
+      .q           (host_q)
   );
   md_sdram ram (
       .clk      (fclk),

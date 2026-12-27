@@ -15,8 +15,9 @@ set_false_path -to [get_ports {led[*]}]
 set_false_path -to [get_cells {led_pwm[*]}]
 # These two USB report flags only drive the player LEDs.
 set_false_path -to [get_cells {ports*pad_seen[*]}]
-# S0 is asynchronous. Keep the host button synchronizer stages timed.
+# S0 and S1 are asynchronous. Keep the host button synchronizer stages timed.
 set_false_path -from [get_ports {s0_n}]
+set_false_path -from [get_ports {s1_n}]
 # The SERV mailbox uses two-stage toggle synchronizers in both directions.
 # Bound payload delays independently of the phase of the two PLLs.
 set_false_path -from [get_cells {host.req}] -to [get_cells {ram.sync_req[0]}]

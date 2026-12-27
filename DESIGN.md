@@ -22,13 +22,6 @@ this limit (`FIRMWARE_SIZE=262144`). The loader issues one SPI READ,
 pauses SCK with CS low after every four bytes and waits for each aligned
 32-bit write to complete. It releases SERV after the write at `0x3FFFC`.
 
-With `VERIFY_FIRST_WORD` enabled (the default), the loader reads back
-address zero immediately after the first write. It compares the result
-with the word still held by the SPI reader. A mismatch leaves SERV in
-reset and lights RUN and LOAD together (LEDs 2 and 1) until S0 retries
-the copy. This check covers the first SDRAM word only. It cannot detect
-incorrect data received from SPI and written faithfully to SDRAM.
-
 The Mega Drive loader accepts raw `.bin`, `.md` and `.gen` files
 case-insensitively. The size must be even and between 2 bytes and
 8 MiB. It pads a final half-word with FF bytes. Use big-endian images
@@ -301,8 +294,12 @@ Each client samples the controller's registered `ready` on its own rising
 clock edge. A low sample clears its reset chain. Three consecutive high
 samples release the client.
 
-S0 and cartridge reloads leave SDRAM refresh, HDMI and USB running.
-On S0 the bridge finishes the current transfer, including both halves
+S0 reloads firmware from SPI flash. S1 restarts SERV from the current
+SDRAM contents, including any changes the firmware made to initialized
+data. S1 has no effect during the copy because SERV is already in reset.
+Both buttons leave SDRAM refresh, HDMI and USB running.
+
+For either restart the bridge finishes the current transfer, including both halves
 of a 32-bit access, and retains the request toggle. Clearing just that
 toggle could generate an extra SDRAM transaction. The bridge drops `run`
 and asserts `serv_reset` on the same `mclk` edge. The console blocks new
@@ -399,7 +396,7 @@ Individual Make targets can be run separately.
 | `rom-dma` | Optional local ROM run with VDP DMA checks at the FIFO. Supply a raw, even-length image up to 8 MiB |
 | `video` | Every pixel in both 960×720 modes, sidebars, menu coordinates, repeating stereo DAC slots and HDMI packet recovery at 256 possible restart positions |
 | `loader` | Extensions, mapped file offsets, progress, all six FM IDs, ROM mask boundaries, sector and chunk boundaries, size limits, tail padding, short reads and errors |
-| `boot` | Missed first word and S0 recovery, S0 during a write, 65,536 acknowledged flash words, byte-for-byte SDRAM verification, SERV core ID read and first SD clock |
+| `boot` | S0 during a write, 65,536 acknowledged flash words, byte-for-byte SDRAM verification, S1 during the copy and after handoff, SERV core ID read and first SD clock |
 | `stream` | Runs `boot`, then loads BIN, MD and GEN from a simulated FAT12 card and checks all WRAM writes, ROM data, menu writes and the timing of mask and FM mode changes |
 
 The chip simulation converts T80pa to Verilog with GHDL. It suppresses

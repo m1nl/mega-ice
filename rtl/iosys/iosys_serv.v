@@ -22,6 +22,7 @@ module iosys_serv #(
     input clk,                      // SERV clock (mclk)
     input hclk,                     // HDMI clock
     input resetn,
+    input wire flash_resetn,
     input wire hresetn,
 
     // OSD display interface
@@ -47,7 +48,7 @@ module iosys_serv #(
     input  [31:0] rv_rdata,         // 32-bit read data
 
     // SPI flash
-    output wire boot_error,         // first SDRAM word differs from flash
+    output wire flash_loaded,
     output flash_spi_cs_n,          // chip select
     input  flash_spi_miso,          // master in slave out
     output flash_spi_mosi,          // mster out slave in
@@ -73,9 +74,7 @@ module iosys_serv #(
 
 localparam FIRMWARE_SIZE = 256 * 1024;
 
-wire flash_loaded;
 wire boot_valid;
-wire boot_write;
 wire [23:0] boot_addr;
 wire [31:0] boot_data;
 wire [31:0] spiflash_reg_do;
@@ -346,14 +345,12 @@ spiflash #(
     .LEN(FIRMWARE_SIZE),
     .ENABLE_MMIO(ENABLE_FLASH_WRITE)
 ) flash (
-    .clk(clk), .resetn(resetn),
+    .clk(clk), .resetn(flash_resetn),
     .ncs(flash_spi_cs_n), .miso(flash_spi_miso), .mosi(flash_spi_mosi),
     .sck(flash_spi_clk),
 
-    .boot_valid(boot_valid), .boot_write(boot_write),
-    .boot_addr(boot_addr), .boot_data(boot_data),
-    .boot_ready(rv_ready), .boot_rdata(rv_rdata),
-    .boot_done(flash_loaded), .boot_error(boot_error),
+    .boot_valid(boot_valid), .boot_addr(boot_addr), .boot_data(boot_data),
+    .boot_ready(rv_ready), .boot_done(flash_loaded),
 
     .reg_byte_we(spiflash_reg_byte_sel ? ext_wstrb[0] : 1'b0),
     .reg_word_we(spiflash_reg_word_sel ? ext_wstrb[0] : 1'b0),
@@ -364,7 +361,7 @@ spiflash #(
 // SERV stays in reset until the loader has received the final write ack.
 assign rv_addr  = flash_loaded ? mem_addr[23:0] : boot_addr;
 assign rv_wdata = flash_loaded ? mem_wdata : boot_data;
-assign rv_wstrb = flash_loaded ? mem_wstrb : {4{boot_write}};
+assign rv_wstrb = flash_loaded ? mem_wstrb : {4{boot_valid}};
 assign rv_valid = flash_loaded ? mem_valid : boot_valid;
 
 assign ram_rdata = rv_rdata;
