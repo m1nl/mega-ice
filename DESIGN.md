@@ -60,7 +60,8 @@ IcePi targets use open-drain C8 (TP7 on modified v1.3) and N12 (v1.4).
 The loader rounds the ROM size up to a power of two with a 64 KiB minimum.
 It sends the number of 64 KiB pages minus one as the mask. Cartridge reads
 by the 68000 and VDP DMA apply the mask to byte address bits A21–A16.
-For example, a 512 KiB ROM repeats eight times across the 4 MiB window.
+For example, a 512 KiB ROM repeats eight times across the 4 MiB window
+except where SRAM is enabled.
 For images larger than 4 MiB, mask bit 6 enables SSF2 bank switching.
 The first 512 KiB stays fixed. The remaining seven slots initially map
 banks 1 through 7. A low-byte write with /TIME asserted selects a bank
@@ -68,6 +69,27 @@ using data bits 3:0. The slot comes from address bits A3–A1, matching
 [MiSTer](https://github.com/MiSTer-devel/MegaDrive_MiSTer/blob/c6efd166c6fb960d82eafba8de8451b73ecaab40/rtl/cartridge.sv#L285-L312).
 For example, writing 8 to `$A130FD` and 9 to `$A130FF` maps the fifth
 MiB at `$300000–$3FFFFF` for both 68000 reads and VDP DMA.
+
+Games up to 4 MiB can switch the 64 KiB window at `$200000–$20FFFF`
+between ROM and cartridge SRAM. A low-byte write to `$A130F1` selects
+SRAM with bit 0 and inhibits SRAM writes with bit 1. SRAM starts enabled
+for images up to 2 MiB. Larger images start with ROM selected. SSF2
+images have the full 8 MiB available and ignore the SRAM control register.
+
+SRAM occupies byte offsets `$400000–$40FFFF` in SDRAM bank 0. For ROMs
+up to 4 MiB, the loader initializes both the cartridge copy at SERV
+address `0xC00000` and the mirror at `0x3F0000` before releasing reset.
+With **Save to SD** enabled, the loader restores `/saves/<ROM name>.srm`
+as a raw 64 KiB image containing both byte lanes. Missing data defaults
+to `0xFF`, including when saving is disabled. A failed restore disables
+autosaving for that load to protect the existing file.
+
+Every 10 seconds and before switching ROMs, SERV compares the live mirror
+with its snapshot one 32-bit word at a time. Only changed images trigger
+a save. A failed replacement leaves a retry pending and a failed final
+save prevents the switch. The game runs during the scan, so a snapshot
+can include writes from different points in time. S0 and S1 restart the
+firmware without a final save.
 
 As with [MiSTer's mask](https://github.com/MiSTer-devel/MegaDrive_MiSTer/blob/c6efd166c6fb960d82eafba8de8451b73ecaab40/rtl/cartridge.sv#L135),
 bytes between the file end and the rounded boundary are undefined apart
@@ -218,6 +240,12 @@ active time. Each host access uses two consecutive column commands in
 one row. For partial stores, DQM masks inactive bytes on both writes,
 even when one halfword has no enabled bytes.
 
+Each cartridge SRAM write also enters a two-entry buffer at phase 1.
+The controller mirrors it at SERV byte addresses `$3F0000–$3FFFFF` in
+bank 1, preserving the byte enables. A pending mirror takes priority
+over a new SERV request. The oldest entry leaves at phase 7, so a
+write arriving earlier in the same slot still needs a free entry.
+
 At phase 2 the controller registers the early and forced refresh
 thresholds. It reserves a quiet host slot before a possible REF. At
 phase 0 a pending console request takes priority over an early REF,
@@ -346,12 +374,18 @@ last request in parallel. The cartridge select chooses the launch decision
 and the address to store. This keeps the select out of the comparison
 without delaying DTACK or changing how repeated VDP DMA reads are handled.
 
-The SSF2 mapper translates the registered logical slot `req_addr[20:18]`
-to a four-bit bank number before SDRAM ACT. The address comparison and
-request registers still use the logical address. WRAM uses slot zero
-and a separate SDRAM bank select. Check the single-cycle paths from
-`req_addr` and the seven page registers to SDRAM address bits A9–A12
-after routing.
+The SSF2 mapper looks up the masked logical slot in parallel with the
+address comparison. Each request captures the selected 512 KiB bank in
+`req_bank`. SRAM selects bank 8, and WRAM selects zero with a separate
+SDRAM bank bit. Cartridge reads compare the SRAM selection as well as
+the logical address because ROM mirroring can make both targets appear
+at the same address. During early DMA, use cartridge select and A21–A16
+to identify the SRAM page. A23–A22 can change while the read is active.
+
+After routing, check the single-cycle paths into `req_bank` from the
+cartridge address, ROM mask, SRAM control, mapper registers and cartridge
+select. The registered bank drives SDRAM row bits A9–A12 directly
+through the controller's existing address selection.
 
 SERV and the flash loader use `mclk`. The bridge allows one outstanding
 aligned 32-bit request. The host toggles its request once and the controller
@@ -386,9 +420,10 @@ have their normal timing requirements.
 On each cartridge start, the console memory interface stays in reset
 for three more `fclk` edges after `chip/initializing` falls. During this
 interval it blocks DTACK, suppresses new requests and holds the payload.
-The five 3× rules in `cpu.lpf` and `cpu.sdc` cover only paths from
-`initializing` to the guarded request registers. Reset assertion, the
-hold shift register and ordinary bus transfers keep single-cycle timing.
+The six 3× rules in `cpu.lpf` and `cpu.sdc` cover only paths from
+`initializing` to the guarded request registers, including `req_bank`.
+Reset assertion, the hold shift register and ordinary bus transfers
+keep single-cycle timing.
 
 The chip regression executes 1,200 VDP test-clock switches using 68000
 writes to `$C00018` and `$C0001C`. In the default H32 test the shortest
@@ -414,13 +449,21 @@ Individual Make targets can be run separately.
 | `vram-modes` | Live H32/H40 switches, row copy timing and data on both VRAM ports |
 | `fm` | Compares 125,000 clocks of original and optimized FM traces and tests all four ports in both status modes |
 | `audio` | Both DAC mixes with all filter and resampler settings, serial arithmetic against full-word models, clipping, restart, DC rejection and stereo output timing |
-| `chip` | VDP dividers, reset, CPU enables, 68000 reads and writes, 1,024-word ROM and work RAM DMA, all seven mirror sizes, SSF2 banked fetch and DMA, Z80 handoff and execution |
+| `chip` | VDP dividers, reset, CPU enables, 68000 reads and writes, SRAM switching and write protection, 1,024-word ROM, SRAM and work RAM DMA, all seven mirror sizes, SSF2 banked fetch and DMA, Z80 handoff and execution |
 | `dma` | Optional sweep of both DMA sources, H32 and H40, and all eight SDRAM phase offsets. Checks the FIFO and final VRAM contents |
 | `rom-dma` | Optional local ROM run with VDP DMA checks at the FIFO. Supply a raw, even-length image up to 8 MiB |
 | `video` | Every pixel in both 960×720 modes, sidebars, menu coordinates, repeating stereo DAC slots and HDMI packet recovery at 256 possible restart positions |
 | `loader` | Extensions, mapped file offsets, progress, all six FM IDs, ROM mask boundaries, sector and chunk boundaries, size limits, tail padding, short reads and errors |
 | `boot` | S0 during a write, 65,536 acknowledged flash words, byte-for-byte SDRAM verification, S1 during the copy and after handoff, SERV core ID read and first SD clock |
-| `stream` | Runs `boot`, then loads BIN, MD and GEN from a simulated FAT12 card and checks all WRAM writes, ROM data, menu writes and the timing of mask and FM mode changes |
+| `stream` | Runs `boot`, then loads BIN, MD and GEN from a simulated FAT12 card and checks SRAM and mirror initialization, WRAM writes, ROM data, menu writes and the timing of mask and FM mode changes |
+
+`make memory` drives SRAM writes every seven SDRAM slots (56 `fclk`
+ticks) while SERV reads continuously and console reads defer refresh
+to its deadline. It checks address, data, byte enables and order at the
+SDRAM pins across all seven alignments with refresh. The normal 68000
+needs at least four 14-tick clocks per bus transfer. The SRAM cases in
+`make chip` measure the spacing of requests and completions during a
+16-word `MOVEM.L` burst and check both copies.
 
 The chip simulation converts T80pa to Verilog with GHDL. It suppresses
 Verilator's unique-case startup assertions and mixed assignment diagnostic

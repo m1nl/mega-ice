@@ -17,6 +17,7 @@ set_multicycle_path -from [get_cells {chip.board.z80.u0.IR[*]}] -to [get_cells {
 # memory_hold, bus sources and all other destinations at one clock.
 set_multicycle_path -from [get_cells {chip.initializing}] -to [get_cells {chip.req}] 3
 set_multicycle_path -from [get_cells {chip.initializing}] -to [get_cells {chip.req_addr[*]}] 3
+set_multicycle_path -from [get_cells {chip.initializing}] -to [get_cells {chip.req_bank[*]}] 3
 set_multicycle_path -from [get_cells {chip.initializing}] -to [get_cells {chip.req_we[*]}] 3
 set_multicycle_path -from [get_cells {chip.initializing}] -to [get_cells {chip.last_access_valid}] 3
 set_multicycle_path -from [get_cells {chip.initializing}] -to [get_cells {chip.prev_write}] 3

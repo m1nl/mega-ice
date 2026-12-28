@@ -50,6 +50,7 @@ module memory_tb;
   reg  [23:0] rv_addr = 'h414;
   wire [31:0] rv_q;
   reg         game = 0;
+  reg         req_sram = 0;
   reg  [22:0] ga;
   reg  [15:0] gd;
   reg  [ 1:0] gw;
@@ -84,6 +85,7 @@ module memory_tb;
       .reset    (!rst_sdram_n),
       .ready    (ready),
       .req      (game),
+      .req_sram (req_sram),
       .addr     (ga),
       .wdata    (gd),
       .we       (gw),
@@ -134,7 +136,7 @@ module memory_tb;
       if (issued !== {addr, data, we}) $fatal(1, "request payload changed before acknowledgement");
       req_age <= req_age + 1;
     end
-    if (ctrl.phase[3] && !ctrl.host_busy && ctrl.sync_req[1] != ack) begin
+    if (ctrl.phase[3] && !ctrl.serv_active && ctrl.sync_req[1] != ack) begin
       if (req_age < 2 || req_prev != req || req == ack) $fatal(1, "early or duplicate host request");
     end
   end
@@ -159,6 +161,119 @@ module memory_tb;
     @(negedge m);
     rv_valid = 0;
     @(negedge m);
+  endtask
+  // Compare physical game writes with the unmasked half of each mirror
+  // transfer. Use the full row before the small model aliases high addresses.
+  reg stress = 0;
+  // Four 68000 clocks per transfer, 14 fclk ticks per CPU clock.
+  // A forced refresh every 101 slots sweeps all seven write alignments.
+  localparam integer WRITE_GAP = 4 * 14;
+  reg  [39:0] expected                                     [0:101];
+  wire [39:0] transfer = {model.row[ba], a[8:0], ~dqm, dq};
+  reg         competed = 0;
+  integer written = 0, mirrored = 0, peak = 0, overflow = 0, refreshes = 0;
+  always @(negedge f) begin
+    if (stress && cmd == 1) refreshes = refreshes + 1;
+    if (stress && cmd == 4 && dqm != 3) begin
+      case (ba)
+        0: begin
+          if (!req_sram || transfer !== {ga[21:0], gw, gd}) $fatal(1, "bad game SRAM write");
+          expected[written] = {7'h3f, ga[14:0], gw, gd};
+          written           = written + 1;
+        end
+        1: begin
+          if (mirrored >= written || transfer !== expected[mirrored])
+            $fatal(
+                1,
+                "bad mirror write %0d, expected %h got %h, overflows=%0d",
+                mirrored,
+                expected[mirrored],
+                transfer,
+                overflow
+            );
+          mirrored = mirrored + 1;
+        end
+        default: $fatal(1, "unexpected SDRAM write during SRAM stress");
+      endcase
+    end
+  end
+  always @(posedge f) begin
+    if (stress && ctrl.phase[3] && ctrl.serv_active && ctrl.sram_slot0_valid) competed = 1;
+    if (stress && ctrl.push_sram && ctrl.sram_slot1_valid) begin
+      if (!overflow) $display("SRAM FIFO full on write %0d at refresh age %0d", written, ctrl.refresh_age);
+      overflow = overflow + 1;
+    end
+    if (stress && written - mirrored > peak) peak = written - mirrored;
+  end
+
+  task automatic stress_mirror;
+    integer next_write, sent, reads;
+    reg finished;
+    rv_addr  = 'h400000;
+    sent     = 0;
+    reads    = 0;
+    finished = 0;
+    do @(negedge f); while (cmd !== 4'b0001);
+    @(posedge f);
+    stress = 1;
+    fork
+      begin
+        // Hold valid across successive reads, including the refresh stall.
+        @(negedge m);
+        be       = 0;
+        rv_valid = 1;
+        do begin
+          do @(posedge m); while (!rv_ready);
+          if (rv_q !== 32'h11223344) $fatal(1, "SERV read corrupted by SRAM mirror");
+          reads = reads + 1;
+          @(negedge m);
+        end while (!finished);
+        rv_valid = 0;
+      end
+      begin
+        do @(negedge f); while (!ctrl.phase[0]);
+        next_write = model.cycle;
+        // Include the first grant after the final refresh.
+        // A new write pushes before the oldest entry can pop.
+        while (sent < 102) begin
+          // Reads defer refresh to its deadline. Don't queue a dummy
+          // read on REF itself, as it would delay the next write.
+          if (model.cycle > next_write) $fatal(1, "missed CPU write deadline");
+          req_sram = model.cycle == next_write;
+          game     = req_sram || !ctrl.refresh_force;
+          if (req_sram) begin
+            ga         = 'h207fff - sent;
+            gd         = 'hc100 + sent;
+            gw         = 1 + sent % 3;
+            sent       = sent + 1;
+            next_write = next_write + WRITE_GAP;
+          end else begin
+            ga = 0;
+            gw = 0;
+          end
+          if (game) begin
+            do @(negedge f); while (!done);
+            if (!req_sram && rd !== 16'h1234) $fatal(1, "game read corrupted under load");
+            @(negedge f);
+          end else repeat (8) @(negedge f);
+        end
+        game     = 0;
+        req_sram = 0;
+        // Allow both entries to drain.
+        repeat (32) @(negedge f);
+        finished = 1;
+      end
+    join
+    stress = 0;
+    $display("SRAM gap=%0d ticks, writes=%0d mirrored=%0d peak=%0d overflows=%0d SERV reads=%0d refreshes=%0d",
+             WRITE_GAP, written, mirrored, peak, overflow, reads, refreshes);
+    if (written != sent || written != mirrored || overflow || ctrl.sram_slot0_valid)
+      $fatal(1, "SRAM mirror lost writes");
+    if (refreshes != 7 || !reads || !competed || peak != 2) $fatal(1, "missing congestion coverage");
+    // The first two byte writes update opposite halves of $deadc0de.
+    rv_addr = 'h3ffffc;
+    rv(0, 0);
+    if (rv_q !== 32'h00adc0c1) $fatal(1, "SERV mirror readback %h", rv_q);
   endtask
   task automatic access (input [22:0] ad, input [1:0] mask, input [15:0] value);
     @(negedge f);
@@ -289,6 +404,7 @@ module memory_tb;
     @(negedge f);
     game = 0;
     access (0, 0, 16'h1234);
+    stress_mirror();
     // Arrange for the final toggle to be high. Resetting the request to
     // zero at S0 would launch a spurious write into the live controller.
     rv_addr = 'h414;

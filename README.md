@@ -18,7 +18,20 @@ sound and up to two six-button USB controllers.
 4. Choose **Load ROM from SD card**. Use the D-pad to browse and press
    **A** or **B** to play. Press **S0** on the board to return to the menu.
 
-MegaIce is experimental. PAL games and battery-backed saves are unsupported.
+MegaIce is experimental. PAL games are unsupported.
+
+## Game saves
+
+Set **Options → Save to SD** to **Yes** before loading the game. For ROMs
+up to 4 MiB, the firmware checks cartridge SRAM every 10 seconds and saves
+changes to `/saves/<ROM name>.srm`. For example, `Game.md` uses
+`/saves/Game.srm`. Games with the same base name share a save file, even
+in different folders.
+
+After saving in the game, let the SD write finish before powering off or
+pressing **S0** or **S1**. Neither button triggers a final save. Loading
+another ROM through the menu checks for changes before switching games.
+The save format is a raw 64 KiB SRAM image. EEPROM games are unsupported.
 
 ## Building
 

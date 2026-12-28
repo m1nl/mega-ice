@@ -17,7 +17,19 @@ static uint8_t md_rom[0x800000 + 1];
 static uint32_t md_wram[65536 / sizeof(uint32_t)];
 static char load_fname[1024], pwd[] = "/roms";
 static char *file_names[1];
-static bool core_running;
+static bool core_running, core_backup_valid;
+static int core_backup_size;
+static char core_backup_name[256];
+static unsigned restores;
+int backup_save(char *name, int bytes) {
+    assert(!begin && name == core_backup_name && bytes == 65536);
+    return 2;
+}
+static void md_restore(const char *name, unsigned stem_len) {
+    assert(begin && !commit && !core_backup_valid && core_backup_size == 0);
+    assert(name + stem_len == strrchr(name, '.'));
+    ++restores;
+}
 void status(char *s) { if (!*s) bar = 0; }
 static void check_progress(const char *fmt, unsigned loaded, unsigned total) {
     assert(!strcmp(fmt, "%d/%dK [") && begin && !commit && !aborts);
@@ -85,12 +97,13 @@ static void test(char *name, unsigned bytes, unsigned fail, bool starts, bool su
     file_names[0] = name;
     size = bytes;
     fault = fail;
-    offset = begin = commit = aborts = hidden = reads = progress = 0;
+    restores = offset = begin = commit = aborts = hidden = reads = progress = 0;
     if (size <= 0x800000) memset(md_rom, 0xa5, ((size + 3u) & ~3u) + 1);
     core_running = false;
     memset(md_wram, 0xa5, sizeof md_wram);
     assert((loadmd(0) == 0) == success);
     assert(begin == starts && commit == success && aborts == (starts && !success));
+    assert(restores == (success && bytes <= 0x400000));
     assert(hidden == success && core_running == success);
     if (success) {
         assert(offset == size && reads == (size + ROM_READ_CHUNK - 1) / ROM_READ_CHUNK);
@@ -155,5 +168,9 @@ int main(void) {
     product_id = "T-44023X";
     test("x.bin", 512, OK, true, true);
     assert(!mode);
+    core_running = core_backup_valid = true;
+    core_backup_size = 65536;
+    begin = 0;
+    assert(loadmd(0) && !begin && core_running && core_backup_valid);
     puts("BIN/MD/GEN mapped loads, 64 KiB to 8 MiB ROM masks, progress bar, FM status IDs, WRAM clearing, tail padding and aborts passed");
 }

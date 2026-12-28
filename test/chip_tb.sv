@@ -1,14 +1,20 @@
 module chip_tb;
   reg clk = 0, reset = 1;
-  wire req, late, done, ready;
+  wire req, req_sram, late, done, ready;
+  reg         host_req = 0;
+  wire        host_ack;
   wire [22:0] addr;
   wire [15:0] data, result, dq;
   wire [1:0] we, ba, dqm;
   wire [12:0] a;
   wire [ 3:0] cmd;
   integer cycles, pc, delay_ticks = 0;
-  reg           dma_only = 0;
-  reg           work_ram = 0;
+  reg     dma_only = 0;
+  reg     work_ram = 0;
+  reg     sram_test = 0;
+  integer sram_writes = 0;
+  integer last_write = 0, min_write_gap = 1000000;
+  integer last_issue = 0, min_issue_gap = 1000000;
   string        rom_path;
   reg           external_rom = 0;
   reg           mirror_test = 0;
@@ -29,6 +35,7 @@ module chip_tb;
       .joy1    (12'd0),
       .joy2    (12'd0),
       .req     (req),
+      .req_sram(req_sram),
       .mem_addr(addr),
       .req_data(data),
       .req_we  (we),
@@ -40,7 +47,7 @@ module chip_tb;
   // interrupt a live request without resetting SDRAM or its refresh timer.
   integer        released_edges = 0;
   reg            was_held = 0;
-  reg     [39:0] held_payload;
+  reg     [43:0] held_payload;
   reg     [22:0] previous_addr;
   reg            outstanding = 0;
   reg            prev_reload = 0;
@@ -52,14 +59,14 @@ module chip_tb;
     if (dut.memory_reset !== (dut.reset || dut.chip_reset || released_edges < 3))
       $fatal(1, "wrong memory reset at edge %0d after chipset release", released_edges);
     if (dut.memory_reset && !dut.board.memory_wait) $fatal(1, "missing wait during memory reset");
-    if (was_held && (req || late || dut.last_access_valid || dut.prev_write || {dut.req_addr, data, we} !== held_payload))
+    if (was_held && (req || late || dut.last_access_valid || dut.prev_write || {dut.req_bank, dut.req_addr, data, we} !== held_payload))
       $fatal(1, "console memory state changed while held in reset");
     if (outstanding && !dut.memory_reset && addr !== previous_addr)
       $fatal(1, "mapped address changed during an SDRAM request");
     previous_addr <= addr;
     outstanding   <= req && !done && !dut.memory_reset;
     was_held      <= dut.memory_reset;
-    held_payload  <= {dut.req_addr, data, we};
+    held_payload  <= {dut.req_bank, dut.req_addr, data, we};
     if (dut.chip_reset) released_edges <= 0;
     else if (released_edges < 3) released_edges <= released_edges + 1;
   end
@@ -84,6 +91,8 @@ module chip_tb;
       .sd        (dut.board.vram1.SD_o)
   );
 `endif
+  // Keep the host competing for slots throughout the SRAM program.
+  always @(posedge clk) if (sram_test && ready && host_req == host_ack) host_req <= ~host_req;
   md_sdram #(
       .POWERUP(20)
   ) ctrl (
@@ -91,13 +100,15 @@ module chip_tb;
       .reset    (reset),
       .ready    (ready),
       .req      (req),
+      .req_sram (req_sram),
       .addr     (addr),
       .wdata    (data),
       .we       (we),
       .done     (done),
       .rdata    (result),
-      .host_req (1'b0),
-      .host_addr(24'd0),
+      .host_req (host_req),
+      .host_ack (host_ack),
+      .host_addr(24'h400000),
       .host_data(32'd0),
       .host_we  (4'd0),
       .dq       (dq),
@@ -143,7 +154,7 @@ module chip_tb;
       banks[cpu_addr[3:1]] <= dut.cart_data_wr[3:0];
   end
   wire [23:0] mapped = {2'b0, banks[cpu_addr[21:19]], cpu_addr[18:1]};
-  wire [23:0] source = !dut.rom_access ? {9'h100, dut.wram_addr} : pages > 64 ? mapped : dut.cart_addr % (pages * 32768);
+  wire [23:0] source = !dut.rom_access ? {9'h100, dut.wram_addr} : sram_test ? {9'h040, dut.cart_addr[14:0]} : pages > 64 ? mapped : dut.cart_addr % (pages * 32768);
   reg prev_sample = 0, pending = 0;
   reg  [ 3:0] prev_en = 0;
   wire [ 3:0] closed = prev_en & ~fifo_en;
@@ -173,6 +184,8 @@ module chip_tb;
     end
     if (!dut.chip_reset && dut.vdp_dma && sample && !prev_sample && (dut.rom_access || dut.wram_read)) begin
       if (pending && closed == 0) $fatal(1, "DMA sample without FIFO write at clock %0d", cycles);
+      if (sram_test && (!dut.rom_access || dut.cart_addr !== 'h100200 + samples || source !== source_base + samples))
+        $fatal(1, "bad SRAM DMA source %h at word %0d", dut.cart_addr, samples);
       if (ssf2 && (!dut.rom_access || dut.cart_addr !== 'h1c0200 + samples || source !== source_base + samples))
         $fatal(1, "bad SSF2 DMA source %h at word %0d", dut.cart_addr, samples);
       if (mirror_test && (!dut.rom_access || dut.cart_addr !== 'h1f8200 + samples || source !== source_base + samples))
@@ -304,8 +317,41 @@ module chip_tb;
     end
     if (dut.launch) request_cycle <= cycles;
     if (dut.vdp_dma && done && cycles - request_cycle > max_latency) max_latency <= cycles - request_cycle;
+    if (sram_test && done && !addr[22] && |we) begin
+      if (!req_sram || (sram_writes < 3 && addr != 'h200008)) $fatal(1, "unexpected cartridge write to %h", addr);
+      if (sram_writes > 0) begin
+        if (request_cycle - last_issue < 4 * 14) $fatal(1, "SRAM writes less than four CPU clocks apart");
+        if (request_cycle - last_issue < min_issue_gap) min_issue_gap <= request_cycle - last_issue;
+        if (cycles - last_write < min_write_gap) min_write_gap <= cycles - last_write;
+      end
+      last_issue <= request_cycle;
+      last_write <= cycles;
+      case (sram_writes)
+        0: if (we != 3 || data != 'h1234) $fatal(1, "bad SRAM word write");
+        1: if (we != 1 || data[7:0] != 'h56) $fatal(1, "bad SRAM odd write");
+        2: if (we != 2 || data[15:8] != 'hab) $fatal(1, "bad SRAM even write");
+        default:
+        if (sram_writes >= 19 || we != 3 || addr != 'h200080 + sram_writes - 3)
+          $fatal(1, "bad MOVEM write to %h", addr);
+      endcase
+      sram_writes <= sram_writes + 1;
+    end
     if (!external_rom && done && addr == 'h402009 && we == 3) begin
       if (data !== 16'h1234 || late) $fatal(1, "bad WRAM copy %h", data);
+      if (sram_test) begin
+        $display("SRAM=%h ROM=%h readback=%h disabled=%h", model.mem['h200008], model.mem['h100008],
+                 model.mem['h802010], model.mem['h802011]);
+        if (sram_writes != 19 || model.mem['h5f8008] !== 16'hab56) $fatal(1, "missing SRAM writes or bad mirror");
+        for (integer n = 0; n < 16; n++) begin
+          if (model.mem['h200080+n] !== (n[0] ? (n / 2 + 1) : 0) || model.mem['h5f8080+n] !== model.mem['h200080+n])
+            $fatal(1, "MOVEM SRAM or mirror mismatch at word %0d", n);
+        end
+        $display("SRAM mirror passed, %0d writes, minimum gaps in fclk ticks, issue=%0d done=%0d", sram_writes,
+                 min_issue_gap, min_write_gap);
+        if (model.mem['h200008] !== 16'hab56 || model.mem['h100008] !== 16'hd00d || model.mem['h802010] !== 16'hab56 ||
+            model.mem['h802011] !== (pages == 64 ? 16'hd00d : 16'hface))
+          $fatal(1, "SRAM failure");
+      end
       $display("CPU read/write passed");
       copied <= 1;
     end
@@ -323,7 +369,7 @@ module chip_tb;
       if (refreshes == 0) $fatal(1, "no refresh during DMA");
       if (blocked != 0 || max_latency > 15) $fatal(1, "DMA missed an SDRAM slot");
       $display("1024-word %s to VRAM DMA passed at offset %0d H40=%0d refreshes=%0d blocked=%0d max=%0d",
-               work_ram ? "WRAM" : " ROM", delay_ticks, dut.h40, refreshes, blocked, max_latency);
+               sram_test ? "SRAM" : work_ram ? "WRAM" : " ROM", delay_ticks, dut.h40, refreshes, blocked, max_latency);
       if (!high_word || !low_word) $fatal(1, "68000 byte/long register write");
       if (last_z < 0 || last_t4 < 0 || last_t3 < 0 || last_t1 < 0) $fatal(1, "missing CPU phase");
       $display("CPU phases and partial register update passed");
@@ -356,6 +402,43 @@ module chip_tb;
     emit(mirror_test ? 'h003f : 0);
     emit('h0100);
     pc = page_base + 'h80;
+    if (sram_test) begin
+      // Keep distinguishable ROM contents under the window and in the small ROM mirror.
+      model.mem['h100008] = 16'hd00d;
+      model.mem[8]        = 16'hface;
+      source_base         = 'h200200;
+      if (pages == 64) begin
+        move('h33fc, 'hbeef, 'h200010);
+        move('h13fc, 1, 'ha130f1);
+      end
+      move('h33fc, 'h1234, 'h200010);
+      move('h13fc, 'h56, 'h200011);
+      move('h13fc, 'hab, 'h200010);
+      move('h13fc, 3, 'ha130f1);
+      move('h33fc, 'hbeef, 'h200010);
+      emit('h3039);
+      emit('h0020);
+      emit('h0010);
+      emit('h33c0);
+      emit('h00ff);
+      emit('h0020);
+      move('h13fc, 0, 'ha130f1);
+      emit('h3039);
+      emit('h0020);
+      emit('h0010);
+      emit('h33c0);
+      emit('h00ff);
+      emit('h0022);
+      // Re-enable SRAM for a VDP DMA from $200400.
+      move('h13fc, 1, 'ha130f1);
+      // MOVEM.L D0-D7,(A0) streams 16 words without intervening opcode fetches.
+      emit('h207c);  // MOVEA.L #$200100,A0
+      emit('h0020);
+      emit('h0100);
+      for (integer n = 0; n < 8; n++) emit('h7001 + n * 'h201);  // MOVEQ #n+1,Dn
+      emit('h48d0);
+      emit('h00ff);
+    end
     if (ssf2) begin
       // Fetch code from bank 8 via slot 6, then DMA bank 9 via slot 7.
       move('h13fc, 1, 'ha130f1);  // Slot zero must stay fixed.
@@ -398,7 +481,7 @@ module chip_tb;
     ctrl_write('h9404);
     ctrl_write('h9500);
     ctrl_write(work_ram ? 'h9690 : (mirror_test ? 'h9682 : 'h9602));
-    ctrl_write(ssf2 ? 'h971c : work_ram ? 'h977f : (mirror_test ? 'h971f : 'h9700));
+    ctrl_write(sram_test ? 'h9710 : ssf2 ? 'h971c : work_ram ? 'h977f : (mirror_test ? 'h971f : 'h9700));
     ctrl_write('h4000);
     ctrl_write('h0080);
     repeat (16) emit('h4e71);
@@ -461,6 +544,9 @@ module chip_tb;
       $fatal(1, "Use a power of two from 1 to 64 pages for synthetic ROM DMA");
     ssf2 = $test$plusargs("ssf2");
     if (ssf2) pages = 128;
+    sram_test = $test$plusargs("sram");
+    if (sram_test && (ssf2 || work_ram || mirror_test || external_rom)) $fatal(1, "Use +sram alone or with +large");
+    if (sram_test) pages = $test$plusargs("large") ? 64 : 32;
     if (external_rom) begin
       integer fd, bytes;
       fd = $fopen(rom_path, "rb");

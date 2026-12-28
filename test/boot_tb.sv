@@ -113,6 +113,7 @@ module boot_tb;
       .reset    (!rst_sdram_n),
       .ready    (ready),
       .req      (1'b0),
+      .req_sram (1'b0),
       .addr     (23'd0),
       .wdata    (16'd0),
       .we       (2'd0),
@@ -132,7 +133,7 @@ module boot_tb;
       .we_n     (cmd[0])
   );
   sdram_model #(
-      .ROW_BITS(10)
+      .ROW_BITS(13)
   ) model (
       .clk(f),
       .cmd(cmd),
@@ -161,10 +162,12 @@ module boot_tb;
   wire [31:0] write_bytes = data & {{8{we[3]}}, {8{we[2]}}, {8{we[1]}}, {8{we[0]}}};
   reg  [59:0] held;
   reg         prev_req = 0;
-  // Each modeled bank has 1024 rows of 512 words. Check the full
-  // request address as well, since the model omits the upper row bits.
-  localparam integer WRAM_BASE  = 2 * 1024 * 512;
-  localparam integer WRAM_WORDS = 32768;
+  // Retain every row so cartridge SRAM cannot alias the ROM header.
+  localparam integer SRAM_BASE   = 'h200000;
+  localparam integer SERV_BASE   = 'h400000;
+  localparam integer MIRROR_BASE = 'h5f8000;
+  localparam integer WRAM_BASE   = 'h800000;
+  localparam integer WRAM_WORDS  = 32768;
   integer       wram_halfwords = 0;
   integer       cart_bytes = 0;
   time          clear_start;
@@ -183,8 +186,10 @@ module boot_tb;
       $fatal(1, "boot payload changed from %h to %h before ack", held, {addr, write_bytes, we});
     if (loading && !was_loading) cart_bytes <= 0;
     if (prev_req != req && addr[23:22] == 2'b00) begin
-      if (!loading || run || addr[21:0] >= 770) $fatal(1, "bad cartridge access at %h", addr);
-      cart_bytes <= cart_bytes + we[0] + we[1] + we[2] + we[3];
+      if (!loading || run) $fatal(1, "bad cartridge access at %h", addr);
+      if (addr < 770) cart_bytes <= cart_bytes + we[0] + we[1] + we[2] + we[3];
+      else if (addr < SRAM_BASE || addr >= SRAM_BASE + 32768 || we !== 4'hf || data !== '1)
+        $fatal(1, "bad SRAM initialization at %h", addr);
     end
     if (prev_req != req && addr[23:22] == 2'b10) begin
       if (!loading || run || we !== 4'hf || data !== 0 || addr[21:0] !== wram_halfwords % WRAM_WORDS)
@@ -243,12 +248,16 @@ module boot_tb;
     wait (flash_loaded);
     if (boot_words != 65536 || !cs) $fatal(1, "boot failed after %0d words", boot_words);
     for (i = 0; i < 131072; i = i + 1)
-    if (model.mem[524288+i] !== {image[2*i], image[2*i+1]})
-      $fatal(1, "flash mismatch at %h got %h expected %h", 2 * i, model.mem[524288+i], {image[2*i], image[2*i+1]});
+    if (model.mem[SERV_BASE+i] !== {image[2*i], image[2*i+1]})
+      $fatal(1, "flash mismatch at %h got %h expected %h", 2 * i, model.mem[SERV_BASE+i], {image[2*i], image[2*i+1]});
     $display("SPI flash to SDRAM passed (%0d firmware bytes)", bytes);
     if ($test$plusargs("stream")) begin
       for (integer pass = 0; pass < 3; pass++) begin
         // Simulate RAM left dirty by the preceding game.
+        for (i = 0; i < 32768; i++) begin
+          model.mem[SRAM_BASE+i]   = 16'h1234;
+          model.mem[MIRROR_BASE+i] = 16'h5678;
+        end
         for (i = 0; i <= WRAM_WORDS; i++) model.mem[WRAM_BASE+i] = 16'ha500 + pass;
         wait ((loading && rv_valid && rv_addr[23]) || abort_load || run);
         if (run || abort_load || {rom_mask, fm_port0} !== (pass == 0 ? 8'hfe : {7'd0, pass == 1}))
@@ -256,6 +265,9 @@ module boot_tb;
         wait (run || abort_load);
         if (abort_load || cart_bytes !== 1540 || rom_mask !== 0 || fm_port0 !== (pass != 1))
           $fatal(1, "bad load %0d, bytes %0d mask %h FM mode %b", pass, cart_bytes, rom_mask, fm_port0);
+        for (i = 0; i < 32768; i++)
+        if (model.mem[SRAM_BASE+i] !== 16'hffff || model.mem[MIRROR_BASE+i] !== 16'hffff)
+          $fatal(1, "dirty SRAM or mirror at word %0d on load %0d", i, pass);
         if (updates != pass + 1) $fatal(1, "bad progress update count %0d", updates);
         if (wram_halfwords != WRAM_WORDS * (pass + 1)) $fatal(1, "incomplete WRAM clear");
         for (i = 0; i < WRAM_WORDS; i++)
@@ -308,7 +320,7 @@ module boot_tb;
     $finish;
   end
   initial begin
-    repeat (36000000) @(posedge m);
+    repeat ($test$plusargs("stream") ? 100000000 : 36000000) @(posedge m);
     $fatal(1, "SERV timeout flash=%b addr=%h", flash_loaded, rv_addr);
   end
 endmodule

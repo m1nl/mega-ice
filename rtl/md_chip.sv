@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Developed with AI assistance from OpenAI Codex.
 
-// ROM and work RAM share the console bus. Requests stay stable through done.
-// req_addr[21] selects WRAM. Only the SDRAM address uses the SSF2 bank map.
+// ROM, cartridge SRAM and work RAM share the console bus. Keep the logical
+// address for repeat detection and capture its physical bank with the request.
 module md_chip #(
     parameter bit YM3438 = 0,
     localparam integer AUDIO_BITS = YM3438 ? 16 : 18
@@ -14,6 +14,7 @@ module md_chip #(
     input  wire [ 6:0] rom_mask,
     input  wire [11:0] joy1,
     input  wire [11:0] joy2,
+    output wire        req_sram,
     output reg         req = 0,
     output wire [22:0] mem_addr,
     output reg  [15:0] req_data,
@@ -68,38 +69,83 @@ module md_chip #(
   end
 
   // ---------------------------------------------------------------------------
+  // Cartridge SRAM control
+  // ---------------------------------------------------------------------------
+  // The WRAM data and byte enables are the raw VD and UWR/LWR bus signals.
+  wire [15:0] wram_wdata;
+  wire [ 1:0] wram_byte_en;
+  wire cart_cs, dma_oe_early, vdp_dma;
+  wire [22:0] cart_addr;
+  wire cart_time, cart_lwr;
+  wire [15:0] cart_data_wr;
+
+  // $A130F1 controls SRAM enable (bit 0) and write protection (bit 1).
+  // Keep the entire 8 MiB cartridge bank available to SSF2.
+  reg  [ 1:0] sram_ctrl;
+  always @(posedge clk) begin
+    if (memory_reset) sram_ctrl <= {1'b0, rom_mask < 7'd32};
+    else if (!rom_mask[6] && cart_time && cart_lwr && cart_addr[6:0] == 7'h78) sram_ctrl <= cart_data_wr[1:0];
+  end
+  // Reads use cart_cs because A23:A22 can change during early DMA.
+  // Writes decode the full window to keep cart_cs off the write-enable path.
+  wire        sram_sel = sram_ctrl[0] && cart_addr[20:15] == 6'h20;
+  wire        sram_write = sram_ctrl == 2'b01 && cart_addr[22:15] == 8'h20 && (|wram_byte_en);
+
+  // ---------------------------------------------------------------------------
+  // SSF2 cartridge address translation
+  // ---------------------------------------------------------------------------
+  // A16..A21 of the byte address select 64 KiB cartridge pages.
+  wire [21:0] rom_addr = {1'b0, cart_addr[20:15] & rom_mask[5:0], cart_addr[14:0]};
+
+  // Look up the physical bank in parallel with the logical address comparison.
+  // Slot 0 is fixed. SSF2 can replace the other seven 512 KiB slots.
+  wire [ 3:0] bank                                                                            [0:7];
+  assign bank[0] = 4'd0;
+  for (genvar i = 1; i < 8; i++) begin : ssf2
+    reg [3:0] page;
+    always @(posedge clk) begin
+      if (reset) page <= i;
+      else if (rom_mask[6] && cart_time && cart_lwr && cart_addr[2:0] == i) page <= cart_data_wr[3:0];
+    end
+    assign bank[i] = page;
+  end
+  // At $200000-$20FFFF the low 18 word address bits already give the SRAM
+  // offset. Bank 8 starts at byte $400000, above the standard ROM window.
+  wire [ 3:0] cart_bank = sram_sel ? 4'd8 : bank[rom_addr[20:18]];
+
+  // ---------------------------------------------------------------------------
   // Console bus and VDP DMA
   // ---------------------------------------------------------------------------
   // The cartridge and WRAM buses carry word addresses. Compare logical
   // addresses here so the SSF2 lookup stays off the request launch path.
   wire [14:0] wram_addr;
-  wire [15:0] wram_wdata;
-  wire [ 1:0] wram_byte_en;
   wire wram_write, wram_read;
-  wire cart_cs, dma_oe_early, vdp_dma;
-  wire [22:0] cart_addr;
   wire        rom_access = cart_cs && dma_oe_early;
+  wire        cart_access = rom_access || sram_write;
+  wire        mem_write = wram_write || sram_write;
   // During DMA the work RAM address is driven before the actual RAS
   // read. Use the same early window as the cartridge. The board still
   // gates the returned word onto VD with the original RAM strobes.
   wire        dma_wram_read = vdp_dma && dma_oe_early && (&cart_addr[22:20]);
   wire        wram_access = wram_read || wram_write || dma_wram_read;
-  wire        access = rom_access || wram_access;
+  wire        access = cart_access || wram_access;
   reg  [21:0] req_addr;
-  // A16..A21 of the byte address select 64 KiB cartridge pages.
-  wire [21:0] rom_addr = {1'b0, cart_addr[20:15] & rom_mask[5:0], cart_addr[14:0]};
+  reg  [ 3:0] req_bank;
+  // Only SSF2 ROMs can use physical 512 KiB banks 8..15 for ROM.
+  assign req_sram = !rom_mask[6] && req_bank[3];
   wire [21:0] wram_req_addr = {1'b1, 6'b0, wram_addr};
+
   // Select zero for WRAM on the data inputs, keeping the page bits on
   // the same clock enable as the rest of the address.
   wire [ 5:0] req_page  /* synthesis syn_keep=1 */;
-  assign req_page = rom_addr[20:15] & {6{rom_access}};
+  assign req_page = rom_addr[20:15] & {6{cart_access}};
   reg last_access_valid = 0, prev_write = 0;
-  reg  [15:0] last_read_data;
+  reg [15:0] last_read_data;
   // Compare both addresses while the VDP decodes CAS. Keep the late ROM
   // select after the comparisons, including when both strobes are active.
-  wire        launch_rom = !last_access_valid || rom_addr != req_addr  /* synthesis syn_keep=1 */;
-  wire        launch_ram = !last_access_valid || wram_req_addr != req_addr  /* synthesis syn_keep=1 */;
-  wire        launch = (wram_write && !prev_write) || (rom_access ? launch_rom : (wram_access && launch_ram));
+  wire launch_cart = !last_access_valid || rom_addr != req_addr || sram_sel != req_sram  /* synthesis syn_keep=1 */;
+  wire launch_ram = !last_access_valid || wram_req_addr != req_addr  /* synthesis syn_keep=1 */;
+  wire launch = (mem_write && !prev_write) || (cart_access ? launch_cart : (wram_access && launch_ram));
   always @(posedge clk) begin
     if (memory_reset) begin
       last_access_valid <= 0;
@@ -110,15 +156,18 @@ module md_chip #(
       // Leave the payload untouched while reset or a request is pending.
       // Across DMA gaps retain the last address for comparison.
       if (!req || done) begin
-        if (access) req_addr <= {!rom_access, req_page, rom_access ? rom_addr[14:0] : wram_addr};
+        if (access) begin
+          req_addr <= {!cart_access, req_page, cart_access ? rom_addr[14:0] : wram_addr};
+          req_bank <= cart_access ? cart_bank : 4'd0;
+        end
         req_data <= wram_wdata;
-        req_we   <= wram_write ? wram_byte_en : 2'b0;
+        req_we   <= mem_write ? wram_byte_en : 2'b0;
       end
       // A stalled VDP DMA repeats the same source address across
       // several short OE pulses. Reuse its word until the address
       // changes. The end of an early OE pulse is not a data deadline.
       last_access_valid <= access || (vdp_dma && last_access_valid && !prev_write);
-      prev_write        <= wram_write;
+      prev_write        <= mem_write;
       if (done) begin
         req            <= 0;
         last_read_data <= rdata;
@@ -132,25 +181,8 @@ module md_chip #(
     end
   end
 
-  // ---------------------------------------------------------------------------
-  // SSF2 cartridge address translation
-  // ---------------------------------------------------------------------------
-  // The 4 MiB window has eight 512 KiB slots. Mask bit 6 enables writes
-  // to slots 1..7. Slot 0 stays fixed, so WRAM can use the same lookup
-  // with zero slot bits and its own SDRAM bank select.
-  wire cart_time, cart_lwr;
-  wire [15:0] cart_data_wr;
-  wire [ 3:0] bank         [0:7];
-  assign bank[0] = 4'd0;
-  for (genvar i = 1; i < 8; i++) begin : ssf2
-    reg [3:0] page;
-    always @(posedge clk) begin
-      if (reset) page <= i;
-      else if (rom_mask[6] && cart_time && cart_lwr && cart_addr[2:0] == i) page <= cart_data_wr[3:0];
-    end
-    assign bank[i] = page;
-  end
-  assign mem_addr = {req_addr[21], bank[req_addr[20:18]], req_addr[17:0]};
+  // req_bank is a 512 KiB cartridge bank. The SDRAM bank still comes from req_addr[21].
+  assign mem_addr = {req_addr[21], req_bank, req_addr[17:0]};
 
   // Forward the new word on the completion edge, then hold it across DMA gaps.
   wire [15:0] mem_data = done ? rdata : last_read_data;

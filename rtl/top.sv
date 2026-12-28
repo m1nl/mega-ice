@@ -276,7 +276,7 @@ module top (
   // The host exchanges toggles across mclk and fclk. The console runs
   // on fclk and holds its request until the one-cycle completion pulse.
   wire host_req, host_ack;
-  wire game_req, game_done;
+  wire game_req_sram, game_req, game_done;
   wire [23:0] host_addr;
   wire [22:0] game_addr;
   wire [31:0] host_data, host_q;
@@ -311,6 +311,7 @@ module top (
       .clk      (fclk),
       .reset    (!rst_sdram_n),
       .ready    (sdram_ready),
+      .req_sram (game_req_sram),
       .req      (game_req),
       .addr     (game_addr),
       .wdata    (game_wdata),
@@ -355,6 +356,7 @@ module top (
       .rom_mask(rom_mask),
       .joy1    (pad_buttons[11:0]),
       .joy2    (pad_buttons[23:12]),
+      .req_sram(game_req_sram),
       .req     (game_req),
       .mem_addr(game_addr),
       .req_data(game_wdata),

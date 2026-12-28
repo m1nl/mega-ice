@@ -16,6 +16,7 @@ module md_sdram #(
     input  wire        clk,
     input  wire        reset,
     output reg         ready = 0,
+    input  wire        req_sram,
     input  wire        req,
     input  wire [22:0] addr,
     input  wire [15:0] wdata,
@@ -72,19 +73,64 @@ module md_sdram #(
   reg        refresh_recovery = 0;
   wire       refresh_now = refresh_pending && (!req || refresh_force);
   (* ASYNC_REG="TRUE" *)reg  [1:0] sync_req = 0;
-  reg  [1:0] write_byte_en;
-  reg game_busy = 0, host_busy = 0;
+  reg  [1:0] game_write_en;
+  reg  [3:0] host_write_en;
+  reg game_busy = 0, host_busy = 0, host_sram = 0;
+  reg game_sram_write = 0;
   reg game_write, host_write;
 
   // Word address [23:22] selects an 8 MiB bank, [21:9] the row and
   // [8:0] the column. Bank 0 holds the cartridge, 1 holds SERV memory,
   // 2 holds WRAM and 3 is unused. The console can select only 0 or 2.
   wire [ 1:0] game_bank = {addr[22], 1'b0};
-  wire [15:0] host_half = phase[7] ? host_data[31:16] : host_data[15:0];
+  reg  [15:0] host_half;
   // With the inverted SDRAM clock and CL2, capture three rising edges
   // after issuing READ. The client register takes the word one tick later.
   reg  [15:0] dq_in;
   always @(posedge clk) dq_in <= dq;
+
+  reg [33:0] sram_slot0, sram_slot1;
+  reg        sram_slot0_valid, sram_slot1_valid;
+
+  wire [33:0] sram_entry = {
+    addr[0] ? {we, 2'b00} : {2'b00, we},
+    addr[14:1],
+    wdata
+  };
+
+  wire push_sram = phase[1] && game_busy && game_sram_write;
+  wire pop_sram  = phase[7] && host_busy && host_sram;
+
+  always @(posedge clk) begin
+    if (push_sram && sram_slot0_valid)
+      sram_slot1 <= sram_entry;
+    if (push_sram && !sram_slot0_valid)
+      sram_slot0 <= sram_entry;
+    else if (pop_sram)
+      sram_slot0 <= sram_slot1;
+  end
+
+  always @(posedge clk) begin
+    if (reset) begin
+      sram_slot0_valid <= 0;
+      sram_slot1_valid <= 0;
+    end else if (push_sram) begin
+      sram_slot0_valid <= 1;
+      sram_slot1_valid <= sram_slot0_valid;
+    end else if (pop_sram) begin
+      sram_slot0_valid <= sram_slot1_valid;
+      sram_slot1_valid <= 0;
+    end
+  end
+
+  // Mirror cartridge SRAM at SERV byte address $3F0000.
+  wire [23:0] sram_addr     = {2'b01, 7'h3f, sram_slot0[29:16], 1'b0};
+  wire [23:0] host_mem_addr = sram_slot0_valid ? sram_addr : host_addr;
+
+  wire serv_pending = sync_req[1] != host_ack;
+  wire serv_active = host_busy && !host_sram;
+  wire host_pending = sram_slot0_valid || serv_pending;
+  wire host_allowed = !refresh_pending && !refresh_recovery;
 
   // ---------------------------------------------------------------------------
   // Power-up sequence and eight-phase command schedule
@@ -99,12 +145,12 @@ module md_sdram #(
       phase[3]:
       if (game_busy && game_write) begin
         drive_next <= 1;
-        dqm_next   <= ~write_byte_en;
+        dqm_next   <= ~game_write_en;
       end
       phase[5], phase[6]:
       if (host_busy && host_write) begin
         drive_next <= 1;
-        dqm_next   <= phase[6] ? ~host_we[3:2] : ~host_we[1:0];
+        dqm_next   <= phase[6] ? ~host_write_en[3:2] : ~host_write_en[1:0];
       end
       default: ;
     endcase
@@ -128,7 +174,9 @@ module md_sdram #(
       refresh_force    <= 0;
       refresh_recovery <= 0;
       game_busy        <= 0;
+      game_sram_write  <= 0;
       host_busy        <= 0;
+      host_sram        <= 0;
       ba               <= 0;
     end else if (!ready) begin
       if (init_count[15]) begin
@@ -168,17 +216,23 @@ module md_sdram #(
         game_busy <= 0;
       end
       // NOP ignores the address pins. Keep arbitration out of the address mux.
-      case (1'b1)
+      unique case (1'b1)
         phase[0]: a <= addr[21:9];
         phase[2]: a <= {4'b0, addr[8:0]};
-        phase[3]: a <= host_addr[21:9];
+        phase[3]: a <= host_mem_addr[21:9];
         phase[4]: a <= {4'b0010, addr[8:0]};
         phase[5]: a[10] <= 0;
         // A10 (auto-precharge) and A0 are both set only on the second CAS.
-        phase[6], phase[7]: a <= {2'b00, phase[7], 1'b0, host_addr[8:1], phase[7]};
+        phase[6], phase[7]: a <= {2'b00, phase[7], 1'b0, host_mem_addr[8:1], phase[7]};
         default: ;
       endcase
-      ba <= phase[3] || phase[6] || phase[7] ? host_addr[23:22] : game_bank;
+      unique case (1'b1)
+        phase[5]: host_half <= host_sram ? sram_slot0[15:0] : host_data[15:0];
+        phase[6]: host_half <= host_sram ? sram_slot0[15:0] : host_data[31:16];
+        default: ;
+      endcase
+
+      ba <= phase[3] || phase[6] || phase[7] ? host_mem_addr[23:22] : game_bank;
 
       unique case (1'b1)
         phase[0]: begin
@@ -190,27 +244,30 @@ module md_sdram #(
             command     <= REF;
             refresh_age <= 0;
           end else if (req) begin
-            game_busy     <= 1;
-            game_write    <= |we;
-            command       <= ACT;
-            write_byte_en <= we;
+            game_busy       <= 1;
+            game_sram_write <= req_sram && |we;
+            game_write      <= |we;
+            game_write_en   <= we;
+            command         <= ACT;
           end
         end
         phase[1]: ;
         phase[2]: begin
-          if (host_busy) host_q[15:0] <= dq_in;
+          if (serv_active) host_q[15:0] <= dq_in;
           if (game_busy && !game_write) command <= READ;
         end
         phase[3]: begin
-          // The synchronized request still differs from ack on completion.
-          if (host_busy) begin
+          host_busy <= 0;
+
+          if (serv_active) begin
             host_q[31:16] <= dq_in;
-            host_ack      <= ~host_ack;
-            host_busy     <= 0;
-          end else if (!refresh_pending && !refresh_recovery && sync_req[1] != host_ack) begin
-            host_busy  <= 1;
-            host_write <= |host_we;
-            command    <= ACT;
+            host_ack <= ~host_ack;
+          end else if (host_allowed && host_pending) begin
+            command       <= ACT;
+            host_busy     <= 1;
+            host_sram     <= sram_slot0_valid;
+            host_write    <= sram_slot0_valid || (|host_we);
+            host_write_en <= sram_slot0_valid ? sram_slot0[33:30] : host_we;
           end
         end
         // Wait for the previous host read to release DQ.
