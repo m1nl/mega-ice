@@ -27,11 +27,13 @@ module memory_tb;
   );
   wire [3:0] clocks = {f, m, h, u};
   wire [3:0] locks = {lock2, lock1, lock2, lock1};
+  // HDMI counts hclk edges from PLL2 lock even while SDRAM initializes.
+  wire [3:0] client_ready = {ready, ready, 1'b1, ready};
   wire [3:0] clients = {rst_fclk_n, rst_mclk_n, rst_hclk_n, rst_uclk_n};
   for (genvar n = 0; n < 4; n++) begin : check_release
     integer edges = 0;
     always @(posedge clocks[n] or negedge locks[n]) begin
-      if (!locks[n] || !ready) edges = 0;
+      if (!locks[n] || !client_ready[n]) edges = 0;
       else edges = edges + 1;
       #1;
       if (clients[n] !== (edges >= 3)) $fatal(1, "bad client reset %0d at edge %0d", n, edges);
@@ -293,7 +295,8 @@ module memory_tb;
     lock2 = 1;
     for (integer n = 1; n <= 3; n++) begin
       @(negedge f);
-      if (rst_sdram_n !== (n == 3) || clients !== 0 || !serv_reset) $fatal(1, "bad PLL release");
+      if (rst_sdram_n !== (n == 3) || {rst_fclk_n, rst_mclk_n, rst_uclk_n} !== 0 || !serv_reset)
+        $fatal(1, "bad PLL release");
     end
     wait (ready);
     wait (!serv_reset);

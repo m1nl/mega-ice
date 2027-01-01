@@ -19,10 +19,10 @@ module rst_sync (
     output wire rst_uclk_n
 );
   reg [2:0] sdram_sync = 0  /* synthesis syn_preserve=1 */;
-  reg [2:0] fclk_sync = 0  /* synthesis syn_preserve=1 */;
-  reg [2:0] mclk_sync = 0  /* synthesis syn_preserve=1 */;
-  reg [2:0] hclk_sync = 0  /* synthesis syn_preserve=1 */;
-  reg [2:0] uclk_sync = 0  /* synthesis syn_preserve=1 */;
+  reg [2:0] fclk_sync  = 0  /* synthesis syn_preserve=1 */;
+  reg [2:0] mclk_sync  = 0  /* synthesis syn_preserve=1 */;
+  reg [2:0] hclk_sync  = 0  /* synthesis syn_preserve=1 */;
+  reg [2:0] uclk_sync  = 0  /* synthesis syn_preserve=1 */;
 
   always @(posedge clk_fclk or negedge pll2_lock)
     if (!pll2_lock) sdram_sync <= 0;
@@ -40,7 +40,6 @@ module rst_sync (
 
   always @(posedge clk_hclk or negedge pll2_lock)
     if (!pll2_lock) hclk_sync <= 0;
-    else if (!sdram_ready) hclk_sync <= 0;
     else hclk_sync <= {hclk_sync[1:0], 1'b1};
 
   always @(posedge clk_uclk or negedge pll1_lock)
