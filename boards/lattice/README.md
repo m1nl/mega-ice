@@ -135,12 +135,17 @@ behind the exceptions.
 
 ## Development checks
 
-The board and chip builds regenerate [rtl/fx68k.sv](../../rtl/fx68k.sv)
-from the pinned submodule and [patches](../../patches). After changing
-a patch, run `python3 tools/patch_fx68k.py` and commit the regenerated file
-with it. Use `make check-fx68k` to check the tracked copy and
-`make check-nanorom` to compare all 544 defined microaddresses against
-the original decoder and image.
+The board and chip builds regenerate both CPU cores from the pinned
+submodules and [patches](../../patches). After editing a patch, regenerate
+the corresponding file and commit it with the patch.
+
+| Generated source | Regenerate | Check tracked copy |
+|---|---|---|
+| [rtl/fx68k.sv](../../rtl/fx68k.sv) | `python3 tools/patch_fx68k.py` | `make check-fx68k` |
+| [rtl/T80.vhd](../../rtl/T80.vhd) | `python3 tools/patch_t80.py` | `make check-t80` |
+
+Use `make check-nanorom` to compare all 544 defined microaddresses
+against the original decoder and image.
 
 See the [test guide](../../DESIGN.md#tests) for prerequisites and coverage.
 Run `make -j3 test` for the standard suite and `make vram-ebr vram-modes dma`

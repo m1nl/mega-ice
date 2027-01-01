@@ -1,0 +1,36 @@
+--- T80.vhd
++++ T80.vhd
+@@ -180,6 +180,7 @@
+ 	signal MULU_tmp             : std_logic_vector(31 downto 0);
+ 	signal MULU_Fakt1           : std_logic_vector(15 downto 0);
+ 
++	signal IO_Operand           : std_logic_vector(7 downto 0);
+ 	signal ID16                 : signed(15 downto 0);
+ 	signal Save_Mux             : std_logic_vector(7 downto 0);
+ 
+@@ -732,7 +733,7 @@
+ 
+ 					if (TState = 2 and Really_Wait = '0' and I_BTR = '1' and IR(0) = '1') or (TState = 1 and I_BTR = '1' and IR(0) = '0') then
+ 						Q_now <= '1';
+-						ioq := ('0' & DI_Reg) + ('0' & std_logic_vector(ID16(7 downto 0)));
++						ioq := ('0' & DI_Reg) + ('0' & IO_Operand);
+ 						F(Flag_N) <= DI_Reg(7);
+ 						F(Flag_C) <= ioq(8);
+ 						F(Flag_H) <= ioq(8);
+@@ -1041,6 +1042,16 @@
+ 	begin
+ 		if rising_edge(CLK_n) then
+ 			if ClkEn = '1' then
++				-- In M2, block I/O addresses BC for input and HL for output.
++				-- M3 flag calculation needs C or L adjusted by the direction.
++				if MCycle = "010" and TState = 2 then
++					if IR(3) = '1' then
++						IO_Operand <= A(7 downto 0) - 1;
++					else
++						IO_Operand <= A(7 downto 0) + 1;
++					end if;
++				end if;
++
+ 				-- Bus A / Write
+ 				RegAddrA_r <= Alternate & Set_BusA_To(2 downto 1);
+ 				if XY_Ind = '0' and XY_State /= "00" and Set_BusA_To(2 downto 1) = "10" then

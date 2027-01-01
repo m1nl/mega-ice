@@ -319,6 +319,10 @@ by CEN-qualified state. The NMI detector samples every `fclk`. Keep the
 1× overrides for `NMI_s` and `oldnmi_n` after the Diamond core wildcard.
 Synplify excludes these sources and names the nested `u0.Regs.Regs*`
 register file explicitly because its wildcards stop at instance boundaries.
+Only `IO_Operand[*]` to the parity/overflow flag `F[2]` gets 6× timing.
+The last M2 T2 operand write precedes M2 T3 and then the earliest flag
+capture at M3 T1. Those two enable intervals each allow at least three
+`fclk` ticks. Keep this pair out of the Synplify 3× group.
 When updating T80, check the matched registers in `impl/md_impl_synplify.lpf`
 and the multicycle groups in TRACE for any new full-rate sources.
 

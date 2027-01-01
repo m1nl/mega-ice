@@ -8,7 +8,7 @@ LOCAL_GCC := $(firstword $(wildcard $(XPACK)-gcc firmware/$(XPACK)-gcc))
 RISCV ?= $(if $(LOCAL_GCC),$(abspath $(LOCAL_GCC:-gcc=)),riscv-none-elf)
 export RISCV
 .DEFAULT_GOAL := help
-.PHONY: help prepare route check-fx68k check-nanorom check-boards
+.PHONY: help prepare route check-fx68k check-t80 check-nanorom check-boards
 help:
 	@echo "make firmware | prepare | map | route | bit | report | timing | test | dma | vram-ebr | vram-modes"
 	@echo "Select BOARD=icepi-zero (25F, default) or BOARD=icepi-xl (45F)."
@@ -38,7 +38,7 @@ audio:
 	    done; \
 	done
 
-check-boards: check-fx68k
+check-boards: check-fx68k check-t80
 	bash test/build_dist.sh
 
 .PHONY: reboot
@@ -85,6 +85,9 @@ rom-dma:
 
 check-fx68k:
 	python3 tools/patch_fx68k.py --check
+
+check-t80:
+	python3 tools/patch_t80.py --check
 
 check-nanorom: check-fx68k
 	@mkdir -p build

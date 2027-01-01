@@ -24,8 +24,10 @@ def sources(out):
     yield MD / "md_fm_delay.sv"
     yield from sorted(MD.glob("ym3438*.v"))
     yield MD / "ym_lib.v"
-    for name in ("T80_Pack", "T80_ALU", "T80_Reg", "T80_MCode", "T80", "T80pa"):
+    for name in ("T80_Pack", "T80_ALU", "T80_Reg", "T80_MCode"):
         yield ROOT / "T80" / (name + ".vhd")
+    yield RTL / "T80.vhd"
+    yield ROOT / "T80/T80pa.vhd"
     yield RTL / "md_regfile.sv"
     yield RTL / "fx68k.sv"
     yield ROOT / "fx68k/fx68kAlu.sv"
@@ -99,6 +101,7 @@ def main():
     impl = out / "impl"
     impl.mkdir(parents=True, exist_ok=True)
     subprocess.run([sys.executable, ROOT / "tools/patch_fx68k.py"], check=True)
+    subprocess.run([sys.executable, ROOT / "tools/patch_t80.py"], check=True)
     for path in (ROOT / "fx68k/microrom.mem", RTL / "nanorom.mem",
                  USB / "rom/usb_hid_host_rom.mem", RTL / "iosys/font.hex"):
         shutil.copyfile(path, impl / path.name)

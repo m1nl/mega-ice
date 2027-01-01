@@ -3,18 +3,23 @@ MULTICYCLE FROM CELL "chip/board/m68k/*" TO CELL "chip/board/m68k/*" 2X ;
 MULTICYCLE FROM CELL "chip/board/m68k/Ir[*]" TO CELL "chip/board/m68k/microAddr[*]" 3X ;
 MULTICYCLE FROM CELL "chip/board/m68k/Ir[*]" TO CELL "chip/board/m68k/nanoAddr[*]" 3X ;
 # The T80 state advances on CEN. The NMI detector observes every fclk.
-# Keep the two 1x overrides after the core wildcard.
+# Keep the specific overrides after the core wildcard.
 MULTICYCLE FROM CELL "chip/board/z80/u0/*" TO CELL "chip/board/z80/u0/*" 3X ;
 MULTICYCLE FROM CELL "chip/board/z80/u0/NMI_s" TO CELL "chip/board/z80/u0/*" 1X ;
 MULTICYCLE FROM CELL "chip/board/z80/u0/oldnmi_n" TO CELL "chip/board/z80/u0/*" 1X ;
+# M2 T2 launches the block I/O operand. M2 T3 intervenes before P/V can use it at M3 T1.
+MULTICYCLE FROM CELL "chip/board/z80/u0/IO_Operand[*]" TO CELL "chip/board/z80/u0/F[2]" 6X ;
 # A T2 opcode fetch cannot change the very next read strobe decision.
 MULTICYCLE FROM CELL "chip/board/z80/u0/IR[*]" TO CELL "chip/board/z80/RD_n" 2X ;
 MULTICYCLE FROM CELL "chip/board/z80/u0/IR[*]" TO CELL "chip/board/z80/MREQ_n" 2X ;
-# Three guarded clocks after chipset release. Keep reset assertion,
-# memory_hold, bus sources and all other destinations at one clock.
+# The request interface stays in reset for three clocks after chipset release.
+# Keep memory_hold and the live bus sources at one clock.
 MULTICYCLE FROM CELL "chip/initializing" TO CELL "chip/req" 3X ;
 MULTICYCLE FROM CELL "chip/initializing" TO CELL "chip/req_addr[*]" 3X ;
 MULTICYCLE FROM CELL "chip/initializing" TO CELL "chip/req_bank[*]" 3X ;
 MULTICYCLE FROM CELL "chip/initializing" TO CELL "chip/req_we[*]" 3X ;
 MULTICYCLE FROM CELL "chip/initializing" TO CELL "chip/last_access_valid" 3X ;
 MULTICYCLE FROM CELL "chip/initializing" TO CELL "chip/prev_write" 3X ;
+# The arbiter holds the 68000 in reset across chipset release.
+# Assume no consumer needs the VD value retained across reset.
+MULTICYCLE FROM CELL "chip/initializing" TO CELL "chip/board/VD[*]" 2X ;

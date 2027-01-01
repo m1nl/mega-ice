@@ -15,6 +15,7 @@ def check_project(board, device):
     strategy = out / project.find("Strategy").attrib["file"]
     assert strategy.read_bytes() == Path("boards", board, "md.sty").read_bytes(), board
     sources = [Path(src.attrib["name"]) for src in project.findall("Implementation/Source")]
+    assert [p.resolve() for p in sources if p.name == "T80.vhd"] == [Path("rtl/T80.vhd").resolve()], board
     assert Path("rtl/md_audio.sv").resolve() in [p.resolve() for p in sources], board
     for ext in (".sdc", ".lpf"):
         assert [p for p in sources if p.suffix == ext] == [out / ("md" + ext)], board
