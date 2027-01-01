@@ -60,6 +60,15 @@ The XL uses automatic HDMI placement. Both strategies start with Synplify
 area optimization, EBR register storage, automatic packing and NBR routing
 with CDR off. The 25F uses placement cost table 4 and the 45F uses table 2.
 
+Both boards use [defines.f](defines.f) to select the Lattice HDMI serializer,
+packet synthesis attributes and display RAM image paths. Use one `+define+NAME`
+per line. The project generator sets Diamond's `VERILOG_DIRECTIVES` from this
+file. For standalone Icarus or Verilator runs, pass `-f boards/lattice/defines.f`.
+
+Both IcePi boards enable `LATTICE_TMDS_REGISTER_STAGE`. It delays all three
+data lanes and the forwarded clock by one extra ×5 clock cycle before the
+DDR output registers. Omit the define to bypass that stage.
+
 | Command | Result |
 | --- | --- |
 | `make prepare` | Refresh the patched CPU, memory images and GUI project |

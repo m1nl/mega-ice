@@ -10,7 +10,8 @@ def check_project(board, device):
     project = ET.parse(out / "md.ldf")
     assert project.getroot().get("device") == device, board
     options = project.find("Implementation/Options")
-    assert options.get("VERILOG_DIRECTIVES", "").split() == sys.argv[1:], board
+    expected = ["LATTICE", "LATTICE_TMDS_REGISTER_STAGE", *sys.argv[1:]]
+    assert options.get("VERILOG_DIRECTIVES") == ";".join(expected), board
     strategy = out / project.find("Strategy").attrib["file"]
     assert strategy.read_bytes() == Path("boards", board, "md.sty").read_bytes(), board
     sources = [Path(src.attrib["name"]) for src in project.findall("Implementation/Source")]

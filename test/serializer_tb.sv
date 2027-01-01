@@ -1,6 +1,7 @@
-// Check the pairs presented to the four ODDRX1F cells. A word loaded
-// into shift reaches out two fast clocks later, low bits first.
-module serializer_tb;
+// Check the pairs presented to the four ODDRX1F cells, low bits first.
+module serializer_tb #(
+    parameter bit EXTRA_STAGE = 1'b1
+);
   reg pixel = 0, fast = 0, reset = 1;
   always #5 pixel = ~pixel;
   always #1 fast = ~fast;
@@ -25,7 +26,7 @@ module serializer_tb;
     if (dut.reset_x5) cycles = 0;
     else if (dut.load_word || cycles != 0) begin
       if (dut.load_word !== (cycles % 5 == 0)) $fatal(1, "TMDS load cadence");
-      if (cycles >= 3) begin
+      if (cycles >= (EXTRA_STAGE ? 3 : 2)) begin
         if (pairs !== expected) $fatal(1, "expected %h at DDR inputs, got %h", expected, pairs);
         checked++;
       end
@@ -35,7 +36,7 @@ module serializer_tb;
         offset  = 0;
       end
       // The DDR cell samples out on the next rising edge.
-      expected = second;
+      expected = EXTRA_STAGE ? second : first;
       second   = first;
       for (integer lane = 0; lane < 4; lane++) first[2*lane+:2] = word[lane][offset+:2];
       offset += 2;

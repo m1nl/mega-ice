@@ -2,7 +2,6 @@
 // MegaIce modifications by Mateusz Nalewajski, 2026.
 // Developed with AI assistance from OpenAI Codex.
 
-`define LATTICE
 module textdisp_ram #(
     parameter DATA_WIDTH = 8,
     parameter ADDR_WIDTH = 11,
@@ -63,5 +62,3 @@ module textdisp_ram #(
     end
 
 endmodule
-
-`undef LATTICE

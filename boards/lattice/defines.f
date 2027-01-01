@@ -1,0 +1,2 @@
++define+LATTICE
++define+LATTICE_TMDS_REGISTER_STAGE

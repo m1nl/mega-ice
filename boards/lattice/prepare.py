@@ -58,8 +58,8 @@ def project(out, device, directives):
     impl = ET.SubElement(prj, "Implementation", title="impl", dir="impl",
                          description="", synthesis="synplify", default_strategy="Strategy1")
     options = ET.SubElement(impl, "Options", VerilogStandard="System Verilog", top="top")
-    if directives:
-        options.set("VERILOG_DIRECTIVES", " ".join(directives))
+    # Diamond quotes space-separated names as a single Synplify directive.
+    options.set("VERILOG_DIRECTIVES", ";".join(directives))
     types = {
         ".sdc": ("Synplify Design Constraints File", "SDC"),
         ".lpf": ("Logic Preference", "LPF"),
@@ -83,7 +83,9 @@ def main():
     ym_dac = os.environ.get("YM_DAC", "2612")
     if ym_dac not in ("2612", "3438"):
         parser.error("YM_DAC must be 2612 or 3438")
-    directives = []
+    # Translate the simulators' +define+ flags into Diamond directives.
+    directives = [flag.removeprefix("+define+")
+                  for flag in (LATTICE / "defines.f").read_text().split()]
     if ym_dac == "3438":
         directives.append("MD_YM3438")
     for option in ("AUDIO_FILTER", "AUDIO_RESAMPLER"):

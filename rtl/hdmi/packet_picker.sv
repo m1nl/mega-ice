@@ -3,7 +3,6 @@
 // MegaIce modifications by Mateusz Nalewajski, 2026.
 // Developed with AI assistance from OpenAI Codex.
 
-`define LATTICE
 // Implementation of HDMI packet choice logic.
 // By Sameer Puri https://github.com/sameer
 
@@ -28,11 +27,7 @@ module packet_picker
     input logic [AUDIO_BIT_WIDTH-1:0] audio_sample_word [1:0],
     output logic [23:0] header,
     output logic [55:0] sub [3:0]
-`ifdef LATTICE
-) /* synthesis syn_sharing=off */;
-`else
 );
-`endif
 
 // Connect the current packet type's data to the output.
 logic [7:0] packet_type = 8'd0;
@@ -206,5 +201,3 @@ begin
 end
 
 endmodule
-
-`undef LATTICE

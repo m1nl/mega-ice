@@ -3,7 +3,6 @@
 // MegaIce modifications by Mateusz Nalewajski, 2026.
 // Developed with AI assistance from OpenAI Codex.
 
-`define LATTICE
 module serializer
 #(
     parameter int NUM_CHANNELS = 3,
@@ -242,9 +241,13 @@ module serializer
                     shift <= {2'b0, shift[9:2]}; // shift by 2: DDR outputs 2 bits per cycle
             end
 
+`ifdef LATTICE_TMDS_REGISTER_STAGE
             reg [1:0] shift_r;
             always_ff @(posedge clk_pixel_x5)
                 shift_r <= shift[1:0];
+`else
+            wire [1:0] shift_r = shift[1:0];
+`endif
 
             always_ff @(posedge clk_pixel_x5)
                 out <= shift_r;
@@ -273,9 +276,13 @@ module serializer
         end
 
         // Match the data pipeline to preserve clock/data word alignment.
+`ifdef LATTICE_TMDS_REGISTER_STAGE
         reg [1:0] clk_shift_r;
         always_ff @(posedge clk_pixel_x5)
             clk_shift_r <= clk_shift[1:0];
+`else
+        wire [1:0] clk_shift_r = clk_shift[1:0];
+`endif
 
         always_ff @(posedge clk_pixel_x5)
             clk_out <= clk_shift_r;
@@ -429,5 +436,3 @@ module serializer
     `endif
 `endif
 endmodule
-
-`undef LATTICE
