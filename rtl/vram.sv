@@ -30,7 +30,9 @@ module vram (
   wire        open_col = cas_active && !cas_q;
   wire        snapshot = row_transfer && !oe_q && OE;
   wire        shift = SC && !sc_q;
-  wire [12:0] addr = {row, open_col ? AD[7:3] : col[7:3]};
+  // CAS latches col. Port A accepts it on the next tick and returns data
+  // one tick later, when the VDP can first assert OE for a random read.
+  wire [12:0] addr = {row, col[7:3]};
   reg  [ 7:0] write_data;
   reg  [ 2:0] read_byte_lane;
   reg         write_commit = 0;

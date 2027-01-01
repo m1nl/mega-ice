@@ -2,6 +2,7 @@
 module row_monitor (
     input wire       clk,
     input wire       cold,
+    input wire       open_col,
     input wire       snapshot,
     input wire       shift,
     input wire       commit,
@@ -33,6 +34,7 @@ module row_monitor (
     end
   end
   integer cycle = 0, snapshot_time = -1;
+  integer column_time = -1;
   integer min_shift = 10000000, min_write = 10000000, min_gap = 10000000;
   integer reads = 0, shifts = 0, snapshots = 0;
   reg shifted = 0;
@@ -57,7 +59,8 @@ module row_monitor (
     end
   end
   always @(posedge clk) begin
-    cycle   <= cycle + 1;
+    cycle <= cycle + 1;
+    if (open_col) column_time <= cycle;
     shifted <= shift && !snapshot;
     if (!cold && snapshot_time >= 0) begin
       if (shifted) begin
@@ -73,6 +76,9 @@ module row_monitor (
       snapshot_time <= cycle;
     end
     if (!cold && rd_valid) begin
+      // Data becomes valid after CAS + 2 and is first sampled at CAS + 3.
+      if (column_time < 0 || cycle - column_time < 3)
+        $fatal(1, "random read before registered column data ready at tick %0d", cycle);
       reads <= reads + 1;
       if (expected_rd !== rd) $fatal(1, "random port mismatch at tick %0d expected %h got %h", cycle, expected_rd, rd);
     end

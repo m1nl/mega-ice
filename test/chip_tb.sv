@@ -81,6 +81,7 @@ module chip_tb;
   row_monitor monitor (
       .clk       (clk),
       .cold      (dut.chip_reset),
+      .open_col  (dut.board.vram1.open_col),
       .snapshot  (dut.board.vram1.snapshot),
       .shift     (dut.board.vram1.shift),
       .commit    (dut.board.vram1.write_commit),

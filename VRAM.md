@@ -20,6 +20,13 @@ feedback paths still missed setup.
 
 ## Timing assumptions
 
+For a random read, the falling CAS edge latches the column at tick 0.
+Port A samples the registered address at tick 1. The VDP must keep OE
+high through tick 1 so the EBR output is ready when the VRAM starts
+driving the bus after tick 2. The first sampling edge is tick 3.
+The live VDP monitor checks this spacing even when consecutive reads
+return the same byte.
+
 | Event | Ticks from snapshot |
 |---|---:|
 | Issue first eight-byte read | 1 |
@@ -36,10 +43,10 @@ In steady H40 the measured minima were 7 clocks to the first shift,
 36 to the next write and 32 to the next snapshot. For H32 the corresponding
 values were 9, 46 and 40.
 
-The two switch tests alternated H32 and H40 128 times each, including 103
+The two switch tests alternated H32 and H40 128 times each, including 98
 changes during visible pixels. The shortest interval between snapshots
-fell to 30 clocks. Three transfers were superseded before the last read.
-The comparison covered 223,764 serial shifts and 1,296,830 enabled
+fell to 30 clocks. Four transfers were superseded before the last read.
+The comparison covered 223,998 serial shifts and 1,303,355 enabled
 random-port samples. These measurements cover the tested NTSC sequences. Other modes and test-port accesses remain unverified.
 
 ## Simulation

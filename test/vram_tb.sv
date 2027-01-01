@@ -44,6 +44,12 @@ module vram_tb;
     oe  = 1;
     tick();
   endtask
+  task automatic read_byte(input [7:0] column);
+    open(column);
+    tick();  // Port A samples the registered column before OE goes low.
+    oe = 0;
+    tick();
+  endtask
   task automatic write_byte(input [7:0] column, input [7:0] value);
     open(column);
     ad = value;
@@ -60,9 +66,7 @@ module vram_tb;
     repeat (8) tick();
     for (i = 0; i < 256; i++) write_byte(i, pattern(i));
     for (i = 0; i < 256; i++) begin
-      open(i);
-      oe = 0;
-      tick();
+      read_byte(i);
       if (rd_d || random_data !== pattern(i)) $fatal(1, "random at %0d expected %h got %h", i, pattern(i), random_data);
       close();
     end
@@ -101,9 +105,7 @@ module vram_tb;
         repeat (3) tick();
       end else repeat (7) tick();
     end
-    open(93);
-    oe = 0;
-    tick();
+    read_byte(93);
     if (rd_d || random_data !== 8'h56) $fatal(1, "repeated write");
     close();
     $display("Registered VRAM byte read, H40 first shift, wrap, row preservation passed");

@@ -36,6 +36,8 @@ module md_video #(
   // Use 320-word strides in an 8192-word ring, including in H32 mode.
   reg [14:0] lines                [0:8191]  /* synthesis syn_ramstyle="block_ram" */;
   reg [12:0] write_addr = 0;
+  reg [14:0] write_data_q;
+  reg        write_en_q = 0;
   reg [ 6:0] write_row_base64 = 0;
   reg [ 8:0] source_line = 0;
   reg pix_q = 0, hs_q = 0;
@@ -43,8 +45,14 @@ module md_video #(
   reg  frame_toggle = 0;
   wire start_line = hsync && !hs_q;
   always @(posedge clk) begin
-    pix_q <= pixel;
-    hs_q  <= hsync;
+    pix_q        <= pixel;
+    hs_q         <= hsync;
+    write_en_q   <= !start_line && de && pixel && !pix_q && capture;
+    write_data_q <= {rgb[23:19], rgb[15:11], rgb[7:3]};
+
+    // A pending pixel still uses the previous row's address on start_line.
+    if (write_en_q) lines[write_addr] <= write_data_q;
+
     if (!vsync || !running) source_line <= 0;
     else if (start_line) begin
       source_line <= source_line + 1'b1;
@@ -56,9 +64,8 @@ module md_video #(
       write_row_base64 <= source_line == 26 ? 0 : write_row_base64 + 7'd5;
       write_addr       <= {write_row_base64, 6'b0};
       capture          <= source_line >= 27 && source_line < 251;
-    end else if (de && pixel && !pix_q && capture) begin
-      lines[write_addr] <= {rgb[23:19], rgb[15:11], rgb[7:3]};
-      write_addr        <= write_addr + 1'b1;
+    end else if (write_en_q) begin
+      write_addr <= write_addr + 1'b1;
     end
   end
 
