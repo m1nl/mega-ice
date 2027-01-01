@@ -31,7 +31,9 @@ in different folders.
 After saving in the game, let the SD write finish before powering off or
 pressing **S0** or **S1**. Neither button triggers a final save. Loading
 another ROM through the menu checks for changes before switching games.
-The save format is a raw 64 KiB SRAM image. EEPROM games are unsupported.
+The save format is a raw 64 KiB SRAM image. Puggsy runs with SRAM disabled.
+Sonic 1 Remastered starts with zero-filled SRAM when there is no existing
+save. EEPROM games are unsupported.
 
 ## Building
 

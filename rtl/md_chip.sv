@@ -11,6 +11,7 @@ module md_chip #(
     input  wire        clk,
     input  wire        reset,
     input  wire        fm_port0,
+    input  wire        no_sram,
     input  wire [ 6:0] rom_mask,
     input  wire [11:0] joy1,
     input  wire [11:0] joy2,
@@ -56,7 +57,7 @@ module md_chip #(
     else memory_hold <= {memory_hold[1:0], initializing};
   wire        memory_reset = reset || memory_hold[2];
 
-  // Sweep all 8 KiB through the normal write port while the Z80 is held.
+  // Fill all 8 KiB with RST 00h while the Z80 is held, as in MiSTer for Titan 2.
   wire [12:0] zram_addr;
   wire [ 7:0] zram_wdata;
   wire        zram_we;
@@ -64,7 +65,7 @@ module md_chip #(
   reg  [ 7:0] zram_rdata;
   wire [12:0] zram_port_addr = chip_reset ? startup : zram_addr;
   always @(posedge clk) begin
-    if (chip_reset || zram_we) zram[zram_port_addr] <= chip_reset ? 8'b0 : zram_wdata;
+    if (chip_reset || zram_we) zram[zram_port_addr] <= chip_reset ? 8'hc7 : zram_wdata;
     zram_rdata <= zram[zram_port_addr];
   end
 
@@ -83,7 +84,8 @@ module md_chip #(
   // Keep the entire 8 MiB cartridge bank available to SSF2.
   reg  [ 1:0] sram_ctrl;
   always @(posedge clk) begin
-    if (memory_reset) sram_ctrl <= {1'b0, rom_mask < 7'd32};
+    if (no_sram) sram_ctrl <= 2'b00;  // Puggsy expects ROM even after a write to $A130F1.
+    else if (memory_reset) sram_ctrl <= {1'b0, rom_mask < 7'd32};
     else if (!rom_mask[6] && cart_time && cart_lwr && cart_addr[6:0] == 7'h78) sram_ctrl <= cart_data_wr[1:0];
   end
   // Reads use cart_cs because A23:A22 can change during early DMA.

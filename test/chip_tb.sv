@@ -12,6 +12,7 @@ module chip_tb;
   reg     dma_only = 0;
   reg     work_ram = 0;
   reg     sram_test = 0;
+  wire    no_sram = $test$plusargs("no_sram");
   integer sram_writes = 0;
   integer last_write = 0, min_write_gap = 1000000;
   integer last_issue = 0, min_issue_gap = 1000000;
@@ -31,6 +32,7 @@ module chip_tb;
       .clk     (clk),
       .reset   (reset || !ready || phase_offset != 0 || reload),
       .fm_port0($test$plusargs("fm_port0")),
+      .no_sram (no_sram),
       .rom_mask(rom_mask),
       .joy1    (12'd0),
       .joy2    (12'd0),
@@ -59,6 +61,11 @@ module chip_tb;
     if (dut.memory_reset !== (dut.reset || dut.chip_reset || released_edges < 3))
       $fatal(1, "wrong memory reset at edge %0d after chipset release", released_edges);
     if (dut.memory_reset && !dut.board.memory_wait) $fatal(1, "missing wait during memory reset");
+    if (!dut.chip_reset && released_edges == 0) begin
+      for (integer n = 0; n < 8192; n++) if (dut.zram[n] !== 8'hc7) $fatal(1, "missing Z80 RST 00h at %h", n);
+    end
+    if (no_sram && !dut.memory_reset && (dut.sram_ctrl != 0 || (req && (req_sram || (!addr[22] && |we)))))
+      $fatal(1, "Puggsy enabled SRAM or wrote cartridge memory");
     if (was_held && (req || late || dut.last_access_valid || dut.prev_write || {dut.req_bank, dut.req_addr, data, we} !== held_payload))
       $fatal(1, "console memory state changed while held in reset");
     if (outstanding && !dut.memory_reset && addr !== previous_addr)
@@ -154,7 +161,7 @@ module chip_tb;
       banks[cpu_addr[3:1]] <= dut.cart_data_wr[3:0];
   end
   wire [23:0] mapped = {2'b0, banks[cpu_addr[21:19]], cpu_addr[18:1]};
-  wire [23:0] source = !dut.rom_access ? {9'h100, dut.wram_addr} : sram_test ? {9'h040, dut.cart_addr[14:0]} : pages > 64 ? mapped : dut.cart_addr % (pages * 32768);
+  wire [23:0] source = !dut.rom_access ? {9'h100, dut.wram_addr} : sram_test && !no_sram ? {9'h040, dut.cart_addr[14:0]} : pages > 64 ? mapped : dut.cart_addr % (pages * 32768);
   reg prev_sample = 0, pending = 0;
   reg  [ 3:0] prev_en = 0;
   wire [ 3:0] closed = prev_en & ~fifo_en;
@@ -338,7 +345,11 @@ module chip_tb;
     end
     if (!external_rom && done && addr == 'h402009 && we == 3) begin
       if (data !== 16'h1234 || late) $fatal(1, "bad WRAM copy %h", data);
-      if (sram_test) begin
+      if (sram_test && no_sram) begin
+        if (model.mem['h802010] !== 16'hface || model.mem['h802011] !== 16'hface)
+          $fatal(1, "Puggsy lost the ROM mirror at $200010");
+        $display("Puggsy ROM mirror survived SRAM control and cartridge writes");
+      end else if (sram_test) begin
         $display("SRAM=%h ROM=%h readback=%h disabled=%h", model.mem['h200008], model.mem['h100008],
                  model.mem['h802010], model.mem['h802011]);
         if (sram_writes != 19 || model.mem['h5f8008] !== 16'hab56) $fatal(1, "missing SRAM writes or bad mirror");
@@ -369,7 +380,8 @@ module chip_tb;
       if (refreshes == 0) $fatal(1, "no refresh during DMA");
       if (blocked != 0 || max_latency > 15) $fatal(1, "DMA missed an SDRAM slot");
       $display("1024-word %s to VRAM DMA passed at offset %0d H40=%0d refreshes=%0d blocked=%0d max=%0d",
-               sram_test ? "SRAM" : work_ram ? "WRAM" : " ROM", delay_ticks, dut.h40, refreshes, blocked, max_latency);
+               sram_test && !no_sram ? "SRAM" : work_ram ? "WRAM" : " ROM", delay_ticks, dut.h40, refreshes, blocked,
+               max_latency);
       if (!high_word || !low_word) $fatal(1, "68000 byte/long register write");
       if (last_z < 0 || last_t4 < 0 || last_t3 < 0 || last_t1 < 0) $fatal(1, "missing CPU phase");
       $display("CPU phases and partial register update passed");
@@ -406,7 +418,7 @@ module chip_tb;
       // Keep distinguishable ROM contents under the window and in the small ROM mirror.
       model.mem['h100008] = 16'hd00d;
       model.mem[8]        = 16'hface;
-      source_base         = 'h200200;
+      source_base         = no_sram ? 'h200 : 'h200200;
       if (pages == 64) begin
         move('h33fc, 'hbeef, 'h200010);
         move('h13fc, 1, 'ha130f1);

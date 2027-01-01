@@ -43,12 +43,15 @@ the range `0x400000–0x7FFFFF` selects SDRAM bank 2. The loader uses
 only the first 64 KiB of this window. The lower
 4 MiB remains in bank 1 for firmware, stack and data. A failed transfer
 skips the clear. Outside loading the lower 8 MiB map to bank 1, so SERV and
-the running console use different banks. Z80 RAM still initializes to zero.
+the running console use different banks. On each cartridge start, the
+chipset fills all 8 KiB of Z80 RAM with `0xC7` (`RST 00h`), following
+[MiSTer's Titan 2 workaround](https://github.com/MiSTer-devel/MegaDrive_MiSTer/blob/c6efd166c6fb960d82eafba8de8451b73ecaab40/MegaDrive.sv#L610).
 
 SERV writes the control register at `0x40000030` on its external bus.
 Value 1 starts a load and 2 aborts it. A 32-bit store with bits 1:0
 clear commits the cartridge during loading. Bit 2 selects port-zero-only
-FM status refresh. Bits 14:8 hold the seven-bit cartridge page mask.
+FM status refresh. Bit 3 disables cartridge SRAM, including writes to
+the SRAM control register. Bits 14:8 hold the seven-bit cartridge page mask.
 Each memory store completes after its final SDRAM acknowledgement.
 An abort or a commit without any cartridge writes leaves the console in reset.
 
@@ -75,14 +78,20 @@ between ROM and cartridge SRAM. A low-byte write to `$A130F1` selects
 SRAM with bit 0 and inhibits SRAM writes with bit 1. SRAM starts enabled
 for images up to 2 MiB. Larger images start with ROM selected. SSF2
 images have the full 8 MiB available and ignore the SRAM control register.
+For Puggsy (product ID `T-113016`), firmware sets bit 3 of the SERV control
+register and skips save handling. The cartridge window continues to mirror
+ROM even if the game writes to `$A130F1`.
 
-SRAM occupies byte offsets `$400000–$40FFFF` in SDRAM bank 0. For ROMs
-up to 4 MiB, the loader initializes both the cartridge copy at SERV
+SRAM occupies byte offsets `$400000–$40FFFF` in SDRAM bank 0. For cartridges
+with SRAM, the loader initializes both the cartridge copy at SERV
 address `0xC00000` and the mirror at `0x3F0000` before releasing reset.
 With **Save to SD** enabled, the loader restores `/saves/<ROM name>.srm`
 as a raw 64 KiB image containing both byte lanes. Missing data defaults
-to `0xFF`, including when saving is disabled. A failed restore disables
-autosaving for that load to protect the existing file.
+to `0xFF`, except for Sonic 1 Remastered (product ID `" GM 0000"`, including
+the leading space), which uses zero. This applies to new saves, the tail
+of a short save and the entire SRAM when saving is disabled or restore
+fails. A failed restore disables autosaving for that load to protect the
+existing file.
 
 Every 10 seconds and before switching ROMs, SERV compares the live mirror
 with its snapshot one 32-bit word at a time. Only changed images trigger
@@ -407,13 +416,13 @@ The LPF and SDC limit the request path to 18.624 ns and the return path from
 asynchronous reset inputs are exempted between these domains. Inspect
 the mailbox preferences in TRACE after changing either the bridge or the host.
 
-The ROM mask and FM mode go directly from SERV to the console. Both
-registers update together on commit while the console is in reset.
+The ROM mask, SRAM disable flag and FM mode go directly from SERV to the
+console. All three update together on commit while the console is in reset.
 Starting or aborting a load preserves the previous settings. The host
 raises `run` on a later SERV edge. After two `fclk` synchronizer stages,
 the chipset stays in reset for 8,192 ticks while the startup counter
-clears one byte of Z80 RAM per tick. The LPF and SDC false
-paths from these eight configuration bits rely on the settings remaining
+writes one byte of Z80 RAM per tick. The LPF and SDC false
+paths from these nine configuration bits rely on the settings remaining
 constant throughout execution. Cartridge address and data paths still
 have their normal timing requirements.
 
@@ -449,13 +458,13 @@ Individual Make targets can be run separately.
 | `vram-modes` | Live H32/H40 switches, row copy timing and data on both VRAM ports |
 | `fm` | Compares 125,000 clocks of original and optimized FM traces and tests all four ports in both status modes |
 | `audio` | Both DAC mixes with all filter and resampler settings, serial arithmetic against full-word models, clipping, restart, DC rejection and stereo output timing |
-| `chip` | VDP dividers, reset, CPU enables, 68000 reads and writes, SRAM switching and write protection, 1,024-word ROM, SRAM and work RAM DMA, all seven mirror sizes, SSF2 banked fetch and DMA, Z80 handoff and execution |
+| `chip` | VDP dividers, reset, CPU enables, 68000 reads and writes, SRAM switching, write protection and Puggsy ROM mirroring, 1,024-word ROM, SRAM and work RAM DMA, all seven mirror sizes, SSF2 banked fetch and DMA, Z80 RAM initialization, handoff and execution |
 | `dma` | Optional sweep of both DMA sources, H32 and H40, and all eight SDRAM phase offsets. Checks the FIFO and final VRAM contents |
 | `rom-dma` | Optional local ROM run with VDP DMA checks at the FIFO. Supply a raw, even-length image up to 8 MiB |
 | `video` | Every pixel in both 960×720 modes, sidebars, menu coordinates, repeating stereo DAC slots and HDMI packet recovery at 256 possible restart positions |
-| `loader` | Extensions, mapped file offsets, progress, all six FM IDs, ROM mask boundaries, sector and chunk boundaries, size limits, tail padding, short reads and errors |
+| `loader` | Extensions, mapped file offsets, progress, all six FM IDs, Puggsy and Sonic SRAM settings, ROM mask boundaries, sector and chunk boundaries, size limits, tail padding, short reads and errors |
 | `boot` | S0 during a write, 65,536 acknowledged flash words, byte-for-byte SDRAM verification, S1 during the copy and after handoff, SERV core ID read and first SD clock |
-| `stream` | Runs `boot`, then loads BIN, MD and GEN from a simulated FAT12 card and checks SRAM and mirror initialization, WRAM writes, ROM data, menu writes and the timing of mask and FM mode changes |
+| `stream` | Runs `boot`, then loads BIN, MD and GEN from a simulated FAT12 card and checks SRAM and mirror initialization, WRAM writes, ROM data, menu writes and the timing of cartridge settings |
 
 `make memory` drives SRAM writes every seven SDRAM slots (56 `fclk`
 ticks) while SERV reads continuously and console reads defer refresh

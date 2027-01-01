@@ -12,6 +12,8 @@ enum { FR_OK, FA_READ };
 enum { OK, OPEN, SHORT, ERROR, CLOSE, FIRST_SHORT, FIRST_ERROR };
 static unsigned fault, size, offset, begin, commit, aborts, hidden;
 static unsigned reads, progress, bar, mode;
+static bool no_sram;
+static uint8_t restore_fill;
 static const char *product_id;
 static uint8_t md_rom[0x800000 + 1];
 static uint32_t md_wram[65536 / sizeof(uint32_t)];
@@ -25,9 +27,10 @@ int backup_save(char *name, int bytes) {
     assert(!begin && name == core_backup_name && bytes == 65536);
     return 2;
 }
-static void md_restore(const char *name, unsigned stem_len) {
+static void md_restore(const char *name, unsigned stem_len, uint8_t fill) {
     assert(begin && !commit && !core_backup_valid && core_backup_size == 0);
     assert(name + stem_len == strrchr(name, '.'));
+    restore_fill = fill;
     ++restores;
 }
 void status(char *s) { if (!*s) bar = 0; }
@@ -76,8 +79,9 @@ static void core_ctrl(uint32_t value) {
         mask |= mask >> 1;
         mask |= mask >> 2;
         mask |= mask >> 4;
-        assert(begin == 1 && (value & ~0x7f04u) == 0 && value >> 8 == mask);
+        assert(begin == 1 && (value & ~0x7f0cu) == 0 && value >> 8 == mask);
         mode = (value >> 2) & 1;
+        no_sram = (value >> 3) & 1;
         for (unsigned i = 0; i < sizeof md_wram / sizeof *md_wram; ++i)
             assert(md_wram[i] == 0);
         ++commit;
@@ -94,6 +98,7 @@ static void overlay(int enable) { assert(!enable); ++hidden; }
 
 static void test(char *name, unsigned bytes, unsigned fail, bool starts, bool success) {
     unsigned previous_mode = mode;
+    bool previous_no_sram = no_sram;
     file_names[0] = name;
     size = bytes;
     fault = fail;
@@ -103,7 +108,7 @@ static void test(char *name, unsigned bytes, unsigned fail, bool starts, bool su
     memset(md_wram, 0xa5, sizeof md_wram);
     assert((loadmd(0) == 0) == success);
     assert(begin == starts && commit == success && aborts == (starts && !success));
-    assert(restores == (success && bytes <= 0x400000));
+    assert(restores == (success && bytes <= 0x400000 && !no_sram));
     assert(hidden == success && core_running == success);
     if (success) {
         assert(offset == size && reads == (size + ROM_READ_CHUNK - 1) / ROM_READ_CHUNK);
@@ -115,7 +120,7 @@ static void test(char *name, unsigned bytes, unsigned fail, bool starts, bool su
     } else {
         for (unsigned i = 0; i < sizeof md_wram / sizeof *md_wram; ++i)
             assert(md_wram[i] == 0xa5a5a5a5u);
-        assert(mode == previous_mode);
+        assert(mode == previous_mode && no_sram == previous_no_sram);
     }
 }
 int main(void) {
@@ -168,6 +173,23 @@ int main(void) {
     product_id = "T-44023X";
     test("x.bin", 512, OK, true, true);
     assert(!mode);
+    product_id = "T-113016";
+    test("x.bin", 2097152, OK, true, true);
+    assert(no_sram && !mode && !restores);
+    test("x.bin", 512, CLOSE, true, false);
+    test("x.bin", 394, OK, true, true);
+    assert(!no_sram && restore_fill == 0xff);
+    product_id = "T-113017";
+    test("x.bin", 512, OK, true, true);
+    assert(!no_sram && restore_fill == 0xff);
+    product_id = " GM 0000";
+    test("x.bin", 396, OK, true, true);
+    assert(!no_sram && !mode && restore_fill == 0);
+    test("x.bin", 394, OK, true, true);
+    assert(restore_fill == 0xff);
+    product_id = "XGM 0000";
+    test("x.bin", 512, OK, true, true);
+    assert(restore_fill == 0xff);
     core_running = core_backup_valid = true;
     core_backup_size = 65536;
     begin = 0;

@@ -38,6 +38,7 @@ module iosys_serv #(
     // ROM loading interface
     output reg abort_load,
     output reg fm_port0,
+    output reg no_sram,
     output reg [6:0] rom_mask,
     output reg rom_loading,         // high from start until commit or abort
 
@@ -330,12 +331,13 @@ simplespimaster simplespi (
 
 // Cartridge control at 0x4000_0030.
 // Bit 0 starts loading and bit 1 aborts. Clearing both on a write that
-// includes the second byte commits the FM mode (bit 2) and ROM mask (14:8).
+// includes the second byte commits FM mode (2), SRAM disable (3) and ROM mask (14:8).
 always @(posedge clk) begin
     if (~resetn) begin
         rom_loading <= 1'b0;
         abort_load <= 1'b0;
         fm_port0 <= 1'b0;
+        no_sram <= 1'b0;
         rom_mask <= 7'b0;
     end else begin
         if (romload_reg_ctrl_sel && ext_wstrb[0]) begin
@@ -344,6 +346,7 @@ always @(posedge clk) begin
             // Update only on commit while the console is still in reset.
             if (rom_loading && ext_wstrb[1] && ext_wdata[1:0] == 2'b00) begin
                 fm_port0 <= ext_wdata[2];
+                no_sram <= ext_wdata[3];
                 rom_mask <= ext_wdata[14:8];
             end
         end

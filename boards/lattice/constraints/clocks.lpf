@@ -24,6 +24,7 @@ BLOCK PATH FROM CELL "ram/ready" TO CELL "resets/mclk_sync[*]" ;
 BLOCK PATH FROM CELL "ram/ready" TO CELL "resets/uclk_sync[*]" ;
 # Cartridge settings change only at commit, while the console is in reset.
 BLOCK PATH FROM CELL "iosys/fm_port0" ;
+BLOCK PATH FROM CELL "iosys/no_sram" ;
 BLOCK PATH FROM CELL "iosys/rom_mask[*]" ;
 # Each payload has at least two receiver periods before capture.
 # SERV samples host_q directly on rv_ready. Match ram* to include

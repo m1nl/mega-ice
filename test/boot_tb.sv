@@ -31,7 +31,7 @@ module boot_tb;
   wire [1:0] ba, dqm;
   wire [ 3:0] cmd;
   wire [12:0] a;
-  wire loading, abort_load, fm_port0, rv_valid;
+  wire loading, abort_load, fm_port0, no_sram, rv_valid;
   wire [ 6:0] rom_mask;
   wire [23:0] rv_addr;
   wire [31:0] wd, rv_q;
@@ -66,6 +66,7 @@ module boot_tb;
       .rom_loading   (loading),
       .abort_load    (abort_load),
       .fm_port0      (fm_port0),
+      .no_sram       (no_sram),
       .rom_mask      (rom_mask),
       .rv_valid      (rv_valid),
       .rv_ready      (rv_ready),
@@ -171,13 +172,14 @@ module boot_tb;
   integer       wram_halfwords = 0;
   integer       cart_bytes = 0;
   time          clear_start;
-  reg     [7:0] last_config = 0;
+  wire    [8:0] cart_config = {rom_mask, no_sram, fm_port0};
+  reg     [8:0] last_config = 0;
   reg           was_loading = 0;
   always @(posedge m) begin
     if (ready) begin
-      if ({rom_mask, fm_port0} !== last_config && !(was_loading && !loading && !abort_load && !run))
+      if (cart_config !== last_config && !(was_loading && !loading && !abort_load && !run))
         $fatal(1, "cartridge settings changed outside a commit under reset");
-      last_config <= {rom_mask, fm_port0};
+      last_config <= cart_config;
       was_loading <= loading;
     end
     prev_req <= req;
@@ -188,7 +190,7 @@ module boot_tb;
     if (prev_req != req && addr[23:22] == 2'b00) begin
       if (!loading || run) $fatal(1, "bad cartridge access at %h", addr);
       if (addr < 770) cart_bytes <= cart_bytes + we[0] + we[1] + we[2] + we[3];
-      else if (addr < SRAM_BASE || addr >= SRAM_BASE + 32768 || we !== 4'hf || data !== '1)
+      else if (addr < SRAM_BASE || addr >= SRAM_BASE + 32768 || we !== 4'hf)
         $fatal(1, "bad SRAM initialization at %h", addr);
     end
     if (prev_req != req && addr[23:22] == 2'b10) begin
@@ -253,6 +255,12 @@ module boot_tb;
     $display("SPI flash to SDRAM passed (%0d firmware bytes)", bytes);
     if ($test$plusargs("stream")) begin
       for (integer pass = 0; pass < 3; pass++) begin
+        reg [79:0] id_words;
+        case (pass)
+          0: id_words = {8'h00, "T-44016 ", 8'h00};
+          1: id_words = {8'h00, "T-113016", 8'h00};
+          2: id_words = {8'h00, " GM 0000", 8'h00};
+        endcase
         // Simulate RAM left dirty by the preceding game.
         for (i = 0; i < 32768; i++) begin
           model.mem[SRAM_BASE+i]   = 16'h1234;
@@ -260,14 +268,19 @@ module boot_tb;
         end
         for (i = 0; i <= WRAM_WORDS; i++) model.mem[WRAM_BASE+i] = 16'ha500 + pass;
         wait ((loading && rv_valid && rv_addr[23]) || abort_load || run);
-        if (run || abort_load || {rom_mask, fm_port0} !== (pass == 0 ? 8'hfe : {7'd0, pass == 1}))
+        if (run || abort_load || cart_config !== (pass == 0 ? 9'h1fc : pass == 1 ? 9'd1 : 9'd2))
           $fatal(1, "previous cartridge settings lost on start %0d", pass);
         wait (run || abort_load);
-        if (abort_load || cart_bytes !== 1540 || rom_mask !== 0 || fm_port0 !== (pass != 1))
-          $fatal(1, "bad load %0d, bytes %0d mask %h FM mode %b", pass, cart_bytes, rom_mask, fm_port0);
-        for (i = 0; i < 32768; i++)
-        if (model.mem[SRAM_BASE+i] !== 16'hffff || model.mem[MIRROR_BASE+i] !== 16'hffff)
-          $fatal(1, "dirty SRAM or mirror at word %0d on load %0d", i, pass);
+        if (abort_load || cart_bytes !== 1540 || cart_config !== {7'd0, pass == 1, pass == 0})
+          $fatal(1, "bad load %0d, bytes %0d config %h", pass, cart_bytes, cart_config);
+        for (i = 0; i < 32768; i++) begin
+          if (pass == 1) begin
+            if (model.mem[SRAM_BASE+i] !== 16'h1234 || model.mem[MIRROR_BASE+i] !== 16'h5678)
+              $fatal(1, "Puggsy touched SRAM or mirror at word %0d", i);
+          end else if (model.mem[SRAM_BASE+i] !== (pass == 0 ? 16'hffff : 16'h0000) ||
+                       model.mem[MIRROR_BASE+i] !== model.mem[SRAM_BASE+i])
+            $fatal(1, "bad SRAM or mirror at word %0d on load %0d", i, pass);
+        end
         if (updates != pass + 1) $fatal(1, "bad progress update count %0d", updates);
         if (wram_halfwords != WRAM_WORDS * (pass + 1)) $fatal(1, "incomplete WRAM clear");
         for (i = 0; i < WRAM_WORDS; i++)
@@ -275,20 +288,13 @@ module boot_tb;
         if (model.mem[WRAM_BASE+WRAM_WORDS] !== 16'ha500 + pass) $fatal(1, "WRAM overrun");
         for (i = 0; i < 256; i = i + 1) begin
           reg [15:0] header;
-          case (i)
-            193: header = 16'h0054;
-            194: header = 16'h2d34;
-            195: header = 16'h3430;
-            196: header = 16'h3136;
-            197: header = pass == 1 ? 16'h5800 : 16'h2000;
-            default: header = 0;
-          endcase
+          header = i >= 193 && i <= 197 ? id_words[16*(197-i)+:16] : 0;
           if (model.mem[i] !== header) $fatal(1, "bad header word %d", i);
           if (model.mem[256+2*i] !== (16'h1234 ^ {2{i[7:0]}}) || model.mem[257+2*i] !== (16'h5678 ^ {2{i[7:0]}}))
             $fatal(1, "bad stream word %d", i);
         end
         if (model.mem[768] !== 16'habcd || model.mem[769] !== 16'hffff) $fatal(1, "bad ROM tail");
-        $display("SERV cartridge %0d, bytes %0d FM mode %b", pass, cart_bytes, fm_port0);
+        $display("SERV cartridge %0d, bytes %0d FM mode %b no SRAM %b", pass, cart_bytes, fm_port0, no_sram);
         if (pass < 2) wait (!run);
       end
       $display("SERV FatFs BIN/MD/GEN reloads, WRAM clearing, OSD progress, ROM mask and FM control passed");

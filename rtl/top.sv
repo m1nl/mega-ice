@@ -93,6 +93,7 @@ module top (
   // SERV commits these while the console is in reset and holds them
   // throughout execution. Only run needs synchronization here.
   wire       fm_port0;
+  wire       no_sram;
   wire [6:0] rom_mask;
   always @(posedge fclk)
     if (!rst_fclk_n) run_sync <= 0;
@@ -242,6 +243,7 @@ module top (
       .rom_loading     (loading),
       .abort_load      (abort_load),
       .fm_port0        (fm_port0),
+      .no_sram         (no_sram),
       .rom_mask        (rom_mask),
       .rv_valid        (rv_valid),
       .rv_ready        (rv_ready),
@@ -353,6 +355,7 @@ module top (
       .clk     (fclk),
       .reset   (!running),
       .fm_port0(fm_port0),
+      .no_sram (no_sram),
       .rom_mask(rom_mask),
       .joy1    (pad_buttons[11:0]),
       .joy2    (pad_buttons[23:12]),

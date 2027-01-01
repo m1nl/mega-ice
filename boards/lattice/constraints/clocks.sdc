@@ -25,6 +25,7 @@ set_false_path -from [get_cells {host.run}] -to [get_cells {run_sync[0]}]
 set_false_path -from [get_cells {ram.host_ack}] -to [get_cells {host.ack_sync[0]}]
 # Cartridge settings change only at commit, while the console is in reset.
 set_false_path -from [get_cells {iosys.fm_port0}] -to [get_clocks {fclk}]
+set_false_path -from [get_cells {iosys.no_sram}] -to [get_clocks {fclk}]
 set_false_path -from [get_cells {iosys.rom_mask[*]}] -to [get_clocks {fclk}]
 # SERV samples SDRAM ready across PLLs. USB and HDMI are in separate clock groups.
 set_false_path -from [get_cells {ram.ready}] -to [get_cells {resets.mclk_sync[*]}]

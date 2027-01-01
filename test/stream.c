@@ -17,7 +17,8 @@ int __wrap_sd_readsector_multi(uint32_t lba, uint8_t *out, uint32_t count) {
     if (lba == 3) {
         if (count != 3 || (uintptr_t)out != 0x800000u) return 0;
         memset(out, 0, 0x183);
-        memcpy(out + 0x183, cart == 1 ? "T-44016X" : "T-44016 ", 8);
+        const char *id = cart == 0 ? "T-44016 " : cart == 1 ? "T-113016" : " GM 0000";
+        memcpy(out + 0x183, id, 8);
         memset(out + 0x18b, 0, 512 - 0x18b);
         uint32_t *words = (uint32_t *)(out + 512);
         for (unsigned i = 0; i < 256; ++i)

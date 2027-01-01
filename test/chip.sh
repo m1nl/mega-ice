@@ -46,6 +46,7 @@ else
     ../sim/Vchip_tb +phase=2 +reload
     ../sim/Vchip_tb +phase=2 +h40 +ssf2
     ../sim/Vchip_tb +phase=2 +sram
+    ../sim/Vchip_tb +phase=2 +sram +no_sram
     ../sim/Vchip_tb +phase=2 +h40 +sram +large
     for pages in 1 2 4 8 16 32 64; do
         ../sim/Vchip_tb +h40 +phase=2 "+pages=$pages"
